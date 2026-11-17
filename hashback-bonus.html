@@ -57,7 +57,24 @@
       <p class="hero-sub">Once an hour, bitcoincash.ee Pool points a dedicated miner at a random active address and mines for it &mdash; completely free, no strings attached.</p>
     </div>
 
-    <h2 class="section-title" style="margin-top:2rem">The Idea</h2>
+    <h2 class="section-title" style="margin-top:2rem">Live Hashback Hashrate</h2>
+    <div class="card chart-card" style="margin-bottom:0">
+      <div class="chart-header">
+        <div class="chart-title">Hashback Miner <span id="hb-chart-window" class="chart-window"></span></div>
+        <div class="chart-legend">
+          <span class="legend-item"><span class="legend-swatch legend-hashrate"></span>Hashrate</span>
+          <span id="hb-legend-switch" class="legend-item hidden"><span class="legend-swatch legend-hb-switch"></span>New Winner</span>
+        </div>
+      </div>
+      <div id="hb-chart-wrap" class="chart-wrap">
+        <div id="hb-chart-message" class="chart-message">Loading chart…</div>
+        <svg id="hb-chart-svg" class="chart-svg hidden" viewBox="0 0 600 220" preserveAspectRatio="none"></svg>
+        <div id="hb-chart-tooltip" class="chart-tooltip hidden"></div>
+      </div>
+      <p id="hb-chart-current" class="hb-chart-current hidden">Currently mining for <a id="hb-chart-current-addr" href="/#mystats"></a></p>
+    </div>
+
+    <h2 class="section-title" style="margin-top:2.5rem">The Idea</h2>
     <div class="card info-card">
       <div class="info-icon">🔁</div>
       <div class="info-title">A Pool That Mines For You</div>
@@ -127,6 +144,305 @@
       <div>Built in 🇪🇪 Estonia &middot; Hosted in 🇩🇪 Germany</div>
     </div>
   </footer>
+
+  <script>
+    // ── Live Hashback hashrate chart ────────────────────────
+    // Same look and behavior as the Home page's pool Hashrate & Workers chart
+    // (see renderPoolChart() in app.js), minus the workers line and block
+    // markers. This page doesn't load app.js — that file is wired to
+    // index.html's DOM — so the rendering is self-contained here, like the
+    // Hashback Winners page's script.
+    const HB_SPEED_URL = 'https://poolstats.solochance.org/bitcoincashee-hashback-speed.json';
+
+    const hbSvg      = document.getElementById('hb-chart-svg');
+    const hbMessage  = document.getElementById('hb-chart-message');
+    const hbTooltip  = document.getElementById('hb-chart-tooltip');
+    const hbWrap     = document.getElementById('hb-chart-wrap');
+    const hbWindowEl = document.getElementById('hb-chart-window');
+    const hbLegendSwitch = document.getElementById('hb-legend-switch');
+    const hbCurrent      = document.getElementById('hb-chart-current');
+    const hbCurrentAddr  = document.getElementById('hb-chart-current-addr');
+
+    const HB_CHART_PAD = { top: 12, right: 14, bottom: 22, left: 58 };
+    const HB_MOBILE_BREAKPOINT = '(max-width: 600px)'; // matches style.css's mobile breakpoint
+    const HB_WINDOW_MOBILE_MS  = 60 * 60_000;     // 1h on mobile
+    const HB_WINDOW_DESKTOP_MS = 3 * 60 * 60_000; // 3h on desktop
+
+    let hbPoints = []; // [{ t: ms, hashrate: hps, address }], oldest first — full, unclamped
+
+    function hbHashrateToHps(str) {
+      if (str == null) return 0;
+      if (typeof str === 'number') return str;
+      const match = String(str).match(/^([\d.]+)\s*([KMGTP]?)$/i);
+      if (!match) return 0;
+      const units = { '': 1, 'K': 1e3, 'M': 1e6, 'G': 1e9, 'T': 1e12, 'P': 1e15 };
+      return parseFloat(match[1]) * (units[match[2].toUpperCase()] ?? 1);
+    }
+
+    function hbFormatHashrate(hps) {
+      if (hps == null || isNaN(hps)) return '—';
+      if (hps >= 1e18) return (hps / 1e18).toFixed(2) + ' EH/s';
+      if (hps >= 1e15) return (hps / 1e15).toFixed(2) + ' PH/s';
+      if (hps >= 1e12) return (hps / 1e12).toFixed(2) + ' TH/s';
+      if (hps >= 1e9)  return (hps / 1e9).toFixed(2)  + ' GH/s';
+      if (hps >= 1e6)  return (hps / 1e6).toFixed(2)  + ' MH/s';
+      if (hps >= 1e3)  return (hps / 1e3).toFixed(2)  + ' KH/s';
+      return hps.toFixed(0) + ' H/s';
+    }
+
+    function hbFormatTime(t) {
+      return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    }
+
+    function hbFormatSpan(ms) {
+      const totalMin = Math.max(1, Math.round(ms / 60_000));
+      if (totalMin < 60) return `${totalMin}m`;
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      return m ? `${h}h ${m}m` : `${h}h`;
+    }
+
+    // "bitcoincash:qpa7rrszcr…keeq5v3r" → "qpa7rr…eq5v3r" — short enough for
+    // the nowrap tooltip on a phone; the full address is shown under the chart.
+    function hbShortAddress(addr) {
+      if (!addr) return '';
+      const bare = addr.replace(/^bitcoincash:/, '');
+      return bare.length > 14 ? `${bare.slice(0, 6)}…${bare.slice(-6)}` : bare;
+    }
+
+    function hbSvgEl(tag, attrs) {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const k in attrs) el.setAttribute(k, attrs[k]);
+      return el;
+    }
+
+    // Quadratic-through-midpoints spline — same as smoothPath() in app.js:
+    // rounds off the vertices without overshooting on sharp jumps.
+    function hbSmoothPath(pts) {
+      if (pts.length < 3) {
+        return 'M' + pts.map(([x, y]) => `${x},${y}`).join(' L ');
+      }
+      let d = `M ${pts[0][0]},${pts[0][1]}`;
+      for (let i = 1; i < pts.length - 1; i++) {
+        const [cx, cy] = pts[i];
+        const [nx, ny] = pts[i + 1];
+        d += ` Q ${cx},${cy} ${(cx + nx) / 2},${(cy + ny) / 2}`;
+      }
+      const [lx, ly] = pts[pts.length - 1];
+      return d + ` L ${lx},${ly}`;
+    }
+
+    function hbShowMessage(text) {
+      hbSvg.classList.add('hidden');
+      hbMessage.classList.remove('hidden');
+      hbMessage.textContent = text;
+      hbWindowEl.textContent = '';
+      hbLegendSwitch.classList.add('hidden');
+    }
+
+    function renderHashbackChart() {
+      const windowMs = window.matchMedia(HB_MOBILE_BREAKPOINT).matches
+        ? HB_WINDOW_MOBILE_MS
+        : HB_WINDOW_DESKTOP_MS;
+      const fullTMax = hbPoints.length ? hbPoints[hbPoints.length - 1].t : 0;
+      const points = hbPoints.filter(p => p.t >= fullTMax - windowMs);
+
+      if (points.length < 2) {
+        hbShowMessage(points.length
+          ? 'Gathering chart data — check back in a few minutes.'
+          : 'No Hashback hashrate data yet — check back in a few minutes.');
+        return;
+      }
+
+      // Skip a transient near-zero measurement mid-resize/orientation change
+      // and keep the previous render (see the same guard in app.js).
+      const wasVisible = !hbSvg.classList.contains('hidden');
+      if (wasVisible) {
+        const precheck = hbSvg.getBoundingClientRect();
+        if (precheck.width < 50 || precheck.height < 40) return;
+      }
+
+      hbMessage.classList.add('hidden');
+      hbSvg.classList.remove('hidden');
+      hbSvg.innerHTML = '';
+
+      // 1 viewBox unit == 1 CSS pixel, so text isn't stretched by
+      // preserveAspectRatio="none".
+      const rectNow = hbSvg.getBoundingClientRect();
+      const vbW = Math.max(Math.round(rectNow.width), 300);
+      const vbH = Math.max(Math.round(rectNow.height), 100);
+      hbSvg.setAttribute('viewBox', `0 0 ${vbW} ${vbH}`);
+
+      const { top, right, bottom, left } = HB_CHART_PAD;
+      const plotW = vbW - left - right;
+      const plotH = vbH - top - bottom;
+
+      const tMin = points[0].t;
+      const tMax = points[points.length - 1].t;
+      const tSpan = Math.max(tMax - tMin, 1);
+      hbWindowEl.textContent = `(last ${hbFormatSpan(tSpan)})`;
+
+      const hrMax = Math.max(...points.map(p => p.hashrate), 1) * 1.15;
+      const xPos = t => left + ((t - tMin) / tSpan) * plotW;
+      const yHr  = h => top + plotH - (h / hrMax) * plotH;
+
+      // Grid lines + hashrate axis labels (3 horizontal bands)
+      for (let i = 0; i <= 2; i++) {
+        const frac = i / 2;
+        const yy = top + plotH * frac;
+        hbSvg.appendChild(hbSvgEl('line', { class: 'grid-line', x1: left, x2: left + plotW, y1: yy, y2: yy }));
+        hbSvg.appendChild(hbSvgEl('text', {
+          class: 'axis-label', x: left - 6, y: yy + 3, 'text-anchor': 'end',
+        })).textContent = hbFormatHashrate(hrMax * (1 - frac));
+      }
+
+      // X-axis time labels (start / mid / end)
+      [0, 0.5, 1].forEach(frac => {
+        const t = tMin + tSpan * frac;
+        hbSvg.appendChild(hbSvgEl('text', {
+          class: 'axis-label', x: xPos(t), y: vbH - 6,
+          'text-anchor': frac === 0 ? 'start' : frac === 1 ? 'end' : 'middle',
+        })).textContent = hbFormatTime(t);
+      });
+
+      // Winner-switch guide lines: wherever the address changes between two
+      // consecutive points, the miner moved on to the next hour's pick.
+      const switches = [];
+      for (let i = 1; i < points.length; i++) {
+        if (points[i].address && points[i - 1].address && points[i].address !== points[i - 1].address) {
+          switches.push(points[i]);
+        }
+      }
+      switches.forEach(p => {
+        const sx = xPos(p.t);
+        const line = hbSvgEl('line', { class: 'hb-switch-line', x1: sx, x2: sx, y1: top, y2: top + plotH });
+        hbSvg.appendChild(line);
+      });
+      hbLegendSwitch.classList.toggle('hidden', switches.length === 0);
+
+      // Hashrate area + line
+      const hrPts = points.map(p => [xPos(p.t), yHr(p.hashrate)]);
+      const lineD = hbSmoothPath(hrPts);
+      hbSvg.appendChild(hbSvgEl('path', {
+        class: 'hashrate-area', d: `${lineD} L ${left + plotW},${top + plotH} L ${left},${top + plotH} Z`,
+      }));
+      hbSvg.appendChild(hbSvgEl('path', { class: 'hashrate-line', d: lineD }));
+
+      // Interactive crosshair + tooltip
+      const crosshair = hbSvgEl('line', { class: 'crosshair', x1: 0, x2: 0, y1: top, y2: top + plotH, opacity: 0 });
+      const dot = hbSvgEl('circle', { class: 'dot-hashrate', r: 3.5, opacity: 0 });
+      hbSvg.appendChild(crosshair);
+      hbSvg.appendChild(dot);
+      const overlay = hbSvgEl('rect', { x: left, y: top, width: plotW, height: plotH, fill: 'transparent' });
+      hbSvg.appendChild(overlay);
+
+      function showPoint(clientX) {
+        const rect = hbSvg.getBoundingClientRect();
+        const svgX = (clientX - rect.left) * (vbW / rect.width);
+        const frac = Math.min(Math.max((svgX - left) / plotW, 0), 1);
+        const targetT = tMin + tSpan * frac;
+
+        let nearest = points[0];
+        let bestDiff = Infinity;
+        for (const p of points) {
+          const diff = Math.abs(p.t - targetT);
+          if (diff < bestDiff) { bestDiff = diff; nearest = p; }
+        }
+
+        const px = xPos(nearest.t);
+        const py = yHr(nearest.hashrate);
+        crosshair.setAttribute('x1', px);
+        crosshair.setAttribute('x2', px);
+        crosshair.setAttribute('opacity', 1);
+        dot.setAttribute('cx', px);
+        dot.setAttribute('cy', py);
+        dot.setAttribute('opacity', 1);
+
+        const wrapRect = hbWrap.getBoundingClientRect();
+        hbTooltip.style.left = ((rect.left - wrapRect.left) + (px / vbW) * rect.width) + 'px';
+        hbTooltip.style.top  = Math.max((rect.top - wrapRect.top) + (py / vbH) * rect.height - 12, 0) + 'px';
+        hbTooltip.innerHTML = '';
+        const timeEl = document.createElement('div');
+        timeEl.className = 'tooltip-time';
+        timeEl.textContent = hbFormatTime(nearest.t);
+        const hrEl = document.createElement('div');
+        hrEl.className = 'tooltip-hashrate';
+        hrEl.textContent = `⬤ ${hbFormatHashrate(nearest.hashrate)}`;
+        hbTooltip.append(timeEl, hrEl);
+        if (nearest.address) {
+          const addrEl = document.createElement('div');
+          addrEl.className = 'tooltip-address';
+          addrEl.textContent = hbShortAddress(nearest.address);
+          hbTooltip.append(addrEl);
+        }
+        hbTooltip.classList.remove('hidden');
+      }
+
+      function hidePoint() {
+        crosshair.setAttribute('opacity', 0);
+        dot.setAttribute('opacity', 0);
+        hbTooltip.classList.add('hidden');
+      }
+
+      overlay.addEventListener('mousemove', e => showPoint(e.clientX));
+      overlay.addEventListener('mouseleave', hidePoint);
+      overlay.addEventListener('touchstart', e => { const t = e.touches[0]; if (t) showPoint(t.clientX); }, { passive: true });
+      overlay.addEventListener('touchmove',  e => { const t = e.touches[0]; if (t) showPoint(t.clientX); }, { passive: true });
+      overlay.addEventListener('touchend', hidePoint);
+    }
+
+    async function loadHashbackChart() {
+      try {
+        const resp = await fetch(HB_SPEED_URL, { cache: 'no-cache' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+
+        hbPoints = (data.points ?? [])
+          .map(p => ({
+            t: Date.parse(p.capturedAt),
+            hashrate: p.hashrate1mHashesPerSec ?? hbHashrateToHps(p.hashrate1mRaw),
+            address: p.address ?? null,
+          }))
+          .filter(p => !isNaN(p.t))
+          .sort((a, b) => a.t - b.t);
+
+        const latest = hbPoints[hbPoints.length - 1];
+        if (latest && latest.address) {
+          hbCurrentAddr.textContent = latest.address;
+          hbCurrentAddr.href = `/#mystats/${encodeURIComponent(latest.address)}`;
+          hbCurrent.classList.remove('hidden');
+        } else {
+          hbCurrent.classList.add('hidden');
+        }
+
+        renderHashbackChart();
+      } catch (e) {
+        console.warn('Hashback chart unavailable:', e.message);
+        if (!hbPoints.length) hbShowMessage('Hashback chart unavailable right now.');
+      }
+    }
+
+    loadHashbackChart();
+    // Refresh every minute — the source data updates on the same cadence
+    setInterval(loadHashbackChart, 60_000);
+
+    // Re-measure on resize (debounced, plus a "settle" pass for slow
+    // orientation changes on phones) — same approach as the Home page chart.
+    let hbResizeTimer = null;
+    let hbResizeSettleTimer = null;
+    function scheduleHashbackChartResize() {
+      clearTimeout(hbResizeTimer);
+      clearTimeout(hbResizeSettleTimer);
+      hbResizeTimer = setTimeout(() => {
+        if (hbPoints.length >= 2) renderHashbackChart();
+        hbResizeSettleTimer = setTimeout(() => {
+          if (hbPoints.length >= 2) renderHashbackChart();
+        }, 350);
+      }, 150);
+    }
+    window.addEventListener('resize', scheduleHashbackChartResize);
+    window.addEventListener('orientationchange', scheduleHashbackChartResize);
+  </script>
 
   <script type="application/ld+json">
   {

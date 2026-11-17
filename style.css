@@ -1052,6 +1052,26 @@ code.connect-value {
 .chart-tooltip .tooltip-time     { color: var(--muted); margin-bottom: .15rem; }
 .chart-tooltip .tooltip-hashrate { color: var(--accent); }
 .chart-tooltip .tooltip-workers  { color: var(--yellow); }
+.chart-tooltip .tooltip-address  { color: var(--muted); font-family: 'Ubuntu Mono', monospace; }
+
+/* Hashback Bonus page chart: marks where the miner switched to a new hourly winner */
+.legend-hb-switch { background: var(--yellow); width: 2px; border-radius: 0; }
+.chart-svg .hb-switch-line { stroke: var(--yellow); stroke-opacity: .45; stroke-width: 1; stroke-dasharray: 3 3; }
+
+.hb-chart-current {
+  margin-top: .75rem;
+  font-size: .85rem;
+  color: var(--muted);
+}
+
+.hb-chart-current a {
+  color: var(--accent);
+  text-decoration: none;
+  font-family: 'Ubuntu Mono', monospace;
+  word-break: break-all;
+}
+
+.hb-chart-current a:hover { text-decoration: underline; }
 
 /* ── Utilities ── */
 
