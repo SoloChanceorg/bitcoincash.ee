@@ -115,6 +115,16 @@ main.container {
    with the emoji in it) */
 button.nav-btn { line-height: inherit; }
 
+/* SoloChance.org's own logo, where the other buttons have an emoji: takes
+   an emoji's room (1.25em with its margin), so the bar wraps as it would
+   with one */
+.nav-logo {
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: .1em;
+  vertical-align: -.22em;
+}
+
 /* Narrower than a desktop: a little smaller and tighter, which makes up for
    the room the emojis take, so the bar wraps into as many rows as it did
    without them */
