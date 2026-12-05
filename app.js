@@ -1227,7 +1227,7 @@ const EFFORT_CHAPTERS = [
     [900, '☢️', 'Apocalyptic'], [925, '☄️', 'Extinction'], [950, '💥', 'Supernova'], [975, '⚫', 'Black Hole'],
   ]],
   ['Off the Chart', [
-    [1000, '🤯', 'Impossible'],
+    [1000, '🤡', 'Bad Joke'],
   ]],
 ].map(([title, rows]) => ({
   title,
