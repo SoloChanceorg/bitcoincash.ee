@@ -960,12 +960,14 @@ code.connect-value {
   border-radius: 3px;
 }
 
-.block-payouts-caret {
+/* The ▾ on an accordion button (Best 13, Block Effort Collection), flipped
+   while its panel is open */
+.toggle-caret {
   display: inline-block;
   transition: transform .2s;
 }
 
-.block-payouts-toggle[aria-expanded="true"] .block-payouts-caret { transform: rotate(180deg); }
+[aria-expanded="true"] > .toggle-caret { transform: rotate(180deg); }
 
 .block-payouts {
   margin-top: .75rem;
@@ -996,7 +998,7 @@ code.connect-value {
   min-width: 14ch;
 }
 
-/* "🌅 66.39% effort · Early Block" — see EFFORT_TIERS in app.js */
+/* "🐦 66.39% effort · Early Bird Block" — see EFFORT_TIERS in app.js */
 .block-effort {
   grid-area: effort;
   align-self: center;
@@ -1011,6 +1013,40 @@ code.connect-value {
 }
 
 .effort-name { color: var(--text); }
+
+/* The two rarest tiers ("MIRACLE BLOCK", "AMAZING BLOCK"), like Claude
+   Code's "ultrathink": every letter its own solid colour, switching (no
+   fading) to the next one every .15s. Each letter starts --ahead steps
+   further into the cycle (set per letter by buildEffortName() in app.js),
+   so the colours travel along the word one letter at a time. */
+.effort-rainbow {
+  font-weight: 700;
+  letter-spacing: .03em;
+}
+
+.effort-rainbow > span {
+  animation: effort-rainbow 1.05s steps(1, end) infinite;
+  /* The extra half step keeps every letter mid-colour, never exactly on a
+     switch, where rounding could show some letters the colour before */
+  animation-delay: calc(var(--ahead) * -.15s - .075s);
+}
+
+/* 7 colours, one per step: EFFORT_RAINBOW_STEPS in app.js */
+@keyframes effort-rainbow {
+  0%, 100% { color: #f0625c; } /* red */
+  14.286%  { color: #f7924e; } /* orange */
+  28.571%  { color: #f8cd5b; } /* yellow */
+  42.857%  { color: #8ed47c; } /* green */
+  57.143%  { color: #67b5f0; } /* blue */
+  71.429%  { color: #9a8cf2; } /* indigo */
+  85.714%  { color: #e07fc6; } /* violet */
+}
+
+/* Visitors whose system is set to reduce motion get the rainbow standing
+   still: paused, each letter keeps the colour of its own starting step */
+@media (prefers-reduced-motion: reduce) {
+  .effort-rainbow > span { animation-play-state: paused; }
+}
 
 /* Over 100% effort = unluckier than average */
 .effort-pct.effort-unlucky,
@@ -1060,6 +1096,209 @@ code.connect-value {
   justify-content: center;
   gap: 1rem;
   margin-top: 1.5rem;
+}
+
+/* ── Block Effort Collection ──
+   A sticker album at the end of the Blocks page (see
+   renderEffortCollection() in app.js): an accordion button, then a page
+   per chapter of effort tiers, one slot per tier. */
+.effort-collection { margin-top: 2rem; }
+
+.effort-collection-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: .4rem .6rem;
+  width: 100%;
+  padding: .9rem 1.25rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .2s, border-color .2s;
+}
+
+.effort-collection-toggle:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--accent);
+}
+
+/* "5 / 44" */
+.effort-collection-count {
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+  padding: .1rem .55rem;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.effort-collection-count:empty { display: none; }
+
+.effort-collection-panel {
+  /* A sticker's size. Its empty outline, and how wide a pile of doubles
+     may get, follow from these (as does the narrowest phones' smaller
+     version, below). */
+  --sticker-w: 56px;
+  --sticker-h: 64px;
+  --sticker-emoji: 1.75rem;
+  --sticker-gap: .4rem;
+
+  margin-top: .75rem;
+  padding: 1.25rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.effort-collection-intro {
+  font-size: .88rem;
+  color: var(--muted);
+}
+
+/* A chapter's heading: "Luck   0–100% effort          5 / 7" */
+.effort-chapter-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 .6rem;
+  margin: 1.5rem 0 .7rem;
+  padding-bottom: .35rem;
+  border-bottom: 1px solid var(--border);
+  font-size: .78rem;
+  color: var(--muted);
+}
+
+.effort-chapter-title {
+  font-size: 1rem;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.effort-chapter-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Four across, as every chapter but the first and last has four tiers:
+   one full row each (two rows of two on phones, see the mobile rules) */
+.effort-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .75rem;
+}
+
+.effort-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: .85rem .5rem .7rem;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  text-align: center;
+}
+
+/* Doubles pile up two by two, whatever the slot's width: the max-width
+   has room for two stickers and their gap (and a little slack), not three */
+.effort-slot-stickers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: .5rem var(--sticker-gap);
+  max-width: calc(2 * var(--sticker-w) + var(--sticker-gap) + 4px);
+  min-height: calc(var(--sticker-h) + 6px);
+}
+
+/* A die-cut sticker: paper-white with a white edge, stuck on a little
+   crooked (each one at its own angle) */
+.effort-sticker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: var(--sticker-w);
+  height: var(--sticker-h);
+  background: #fbf9f2;
+  border: 3px solid #fff;
+  border-radius: calc(var(--sticker-w) / 4);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+  transform: rotate(-4deg);
+}
+
+.effort-sticker:nth-child(4n + 2) { transform: rotate(3deg); }
+.effort-sticker:nth-child(4n + 3) { transform: rotate(2deg); }
+.effort-sticker:nth-child(4n + 4) { transform: rotate(-3deg); }
+
+.effort-sticker-emoji {
+  font-size: var(--sticker-emoji);
+  line-height: 1.15;
+}
+
+/* The block's number, written on the sticker */
+.effort-sticker-num {
+  font-family: 'Ubuntu Mono', monospace;
+  font-size: .64rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #20242c;
+}
+
+/* An uncollected tier: the dashed outline where its sticker goes, with the
+   emoji flattened to a faint white silhouette */
+.effort-slot-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sticker-w);
+  height: var(--sticker-h);
+  border: 2px dashed rgba(255, 255, 255, 0.16);
+  border-radius: calc(var(--sticker-w) / 4);
+}
+
+.effort-slot-mark span {
+  font-size: var(--sticker-emoji);
+  filter: brightness(0) invert(1);
+  opacity: .12;
+}
+
+.effort-slot-name {
+  margin-top: .55rem;
+  font-size: .85rem;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.effort-slot-empty .effort-slot-name {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.effort-slot-range,
+.effort-slot-more {
+  font-size: .72rem;
+  color: var(--muted);
+}
+
+.effort-slot-more {
+  margin-top: .15rem;
+  color: var(--accent);
+}
+
+/* The narrowest phones: smaller stickers, so two still fit side by side */
+@media (max-width: 360px) {
+  .effort-collection-panel {
+    --sticker-w: 48px;
+    --sticker-h: 56px;
+    --sticker-emoji: 1.45rem;
+  }
+  .effort-sticker-num { font-size: .58rem; }
 }
 
 .page-btn {
@@ -1750,6 +1989,9 @@ code.connect-value {
       "hash   hash"
       "when   when";
   }
+
+  .effort-collection-panel { padding: 1rem .75rem; }
+  .effort-slot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
 
   .block-payouts-table th,
   .block-payouts-table td {

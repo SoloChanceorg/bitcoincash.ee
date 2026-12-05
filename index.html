@@ -650,6 +650,16 @@
         <button id="blocks-next-btn" class="page-btn">Next ›</button>
       </div>
 
+      <!-- Sticker album of the effort levels; filled by renderEffortCollection() in app.js -->
+      <div id="effort-collection" class="effort-collection hidden">
+        <button type="button" id="effort-collection-toggle" class="effort-collection-toggle" aria-expanded="false" aria-controls="effort-collection-panel">
+          <span>📒 Block Effort Collection</span>
+          <span id="effort-collection-count" class="effort-collection-count"></span>
+          <span class="toggle-caret" aria-hidden="true">▾</span>
+        </button>
+        <div id="effort-collection-panel" class="effort-collection-panel hidden"></div>
+      </div>
+
       <div id="blocks-empty" class="card text-center hidden">
         <div style="font-size:2.5rem;margin-bottom:.75rem">🧱</div>
         <div class="stat-label">No blocks found yet</div>

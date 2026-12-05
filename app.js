@@ -124,7 +124,7 @@ let bsFinder = null, bsPoolFee = null, bsNetworkDiff = null;
 let bsUsersCount = null, bsWorkersCount = null, bsHashrateDisplay = null;
 let bsHashbackWinnerAddress = null; // address of the mainnet Hashback Bonus's current pick, if it also shows up here
 const HASHBACK_HISTORY_URL = 'https://poolstats.solochance.org/bitcoincashee-hashback-history.json';
-const BLOCKS_PAGE_SIZE = 10;
+const BLOCKS_PAGE_SIZE = 100;
 let allBlockEntries   = null; // newest-first, populated once per page load
 let currentBlocksPage = 1;
 let lastLookupAddr    = null; // guards against routeFromHash() re-triggering doLookup()
@@ -1187,25 +1187,77 @@ async function loadUserChance(hashrateStr) {
 // also carry a precomputed "diff" field, but it's rounded to one decimal,
 // which turns e.g. a real 0.04% into "0.0" — so it's only a fallback.
 
-// One tier per 25% of effort, up to 1000%; the last entry covers 1000%+.
-const EFFORT_TIER_STEP = 25;
-const EFFORT_TIERS = [
-  ['🍀', 'Very Lucky'],  ['✨', 'Lucky'],        ['🌅', 'Early'],     ['✅', 'Expected'],    //   0–100%
-  ['🕐', 'Slightly Late'], ['⏳', 'Late'],       ['🐢', 'Very Late'], ['🪨', 'Hard'],        // 100–200%
-  ['⛰️', 'Very Hard'],   ['🥵', 'Brutal'],       ['🧗', 'Grueling'],  ['😤', 'Stubborn'],    // 200–300%
-  ['🌩️', 'Stormy'],      ['⛈️', 'Thunderstorm'], ['🌀', 'Hurricane'], ['🌪️', 'Tornado'],     // 300–400%
-  ['🏜️', 'Drought'],     ['❄️', 'Blizzard'],     ['🌋', 'Volcanic'],  ['🌊', 'Tsunami'],     // 400–500%
-  ['⚔️', 'Epic'],        ['🛡️', 'Heroic'],       ['🐉', 'Mythic'],    ['📜', 'Legendary'],   // 500–600%
-  ['🗿', 'Titanic'],     ['🦣', 'Colossal'],     ['🐋', 'Leviathan'], ['🦑', 'Kraken'],      // 600–700%
-  ['🦇', 'Haunted'],     ['🕸️', 'Cursed'],       ['😱', 'Nightmare'], ['💀', 'Doomed'],      // 700–800%
-  ['🔥', 'Inferno'],     ['😈', 'Demonic'],      ['🕳️', 'Abyssal'],   ['👹', 'Hell'],        // 800–900%
-  ['☢️', 'Apocalyptic'], ['☄️', 'Extinction'],   ['💥', 'Supernova'], ['⚫', 'Black Hole'],  // 900–1000%
-  ['🤯', 'Impossible'],                                                                    // 1000%+
-];
+// The effort tiers, grouped into chapters. Every 100% of effort is a chapter
+// with one theme, its tiers escalating in 25% steps, so a round that drags on
+// tells a story: the worse the luck, the bigger the legend of the block that
+// ends it. The luckiest step is split further: under 5%, 1% and 0.1% effort
+// are rare enough (about 1 block in 20, 100 and 1,000) for names of their own,
+// the last two in rainbow letters (see buildEffortName()).
+//
+// Written as [chapter title, [[lower bound %, emoji, name, options], …]], in
+// ascending order: each tier runs up to the next one's lower bound, and the
+// last covers 1000%+.
+const EFFORT_CHAPTERS = [
+  ['Luck', [
+    [0, '🦄', 'MIRACLE', { rainbow: true }], [0.1, '🌈', 'AMAZING', { rainbow: true }],
+    [1, '💎', 'Extremely Lucky'], [5, '🍀', 'Very Lucky'],
+    [25, '✨', 'Lucky'], [50, '🐦', 'Early Bird'], [75, '🎯', 'On Target'],
+  ]],
+  ['Running Late', [
+    [100, '🕐', 'Fashionably Late'], [125, '⏳', 'Overdue'], [150, '🐢', 'Slowpoke'], [175, '🏜️', 'Dry Spell'],
+  ]],
+  ['The Climb', [
+    [200, '⛰️', 'Uphill'], [225, '🧗', 'Grueling'], [250, '🥵', 'Brutal'], [275, '😤', 'Stubborn'],
+  ]],
+  ['Storms', [
+    [300, '🌩️', 'Stormy'], [325, '⛈️', 'Thunderstorm'], [350, '🌀', 'Hurricane'], [375, '🌪️', 'Tornado'],
+  ]],
+  ['Disasters', [
+    [400, '❄️', 'Blizzard'], [425, '🏔️', 'Avalanche'], [450, '🌋', 'Volcanic'], [475, '🌊', 'Tsunami'],
+  ]],
+  ['Legends', [
+    [500, '⚔️', 'Epic'], [525, '🛡️', 'Heroic'], [550, '🐉', 'Mythic'], [575, '👑', 'Legendary'],
+  ]],
+  ['Giants', [
+    [600, '🗿', 'Colossal'], [625, '🦣', 'Mammoth'], [650, '🐋', 'Leviathan'], [675, '🦑', 'Kraken'],
+  ]],
+  ['Horror', [
+    [700, '👻', 'Haunted'], [725, '🕸️', 'Cursed'], [750, '😱', 'Nightmare'], [775, '💀', 'Doomed'],
+  ]],
+  ['Underworld', [
+    [800, '🔥', 'Inferno'], [825, '😈', 'Demonic'], [850, '🕳️', 'Abyssal'], [875, '👹', 'Hell'],
+  ]],
+  ['Cosmic', [
+    [900, '☢️', 'Apocalyptic'], [925, '☄️', 'Extinction'], [950, '💥', 'Supernova'], [975, '⚫', 'Black Hole'],
+  ]],
+  ['Off the Chart', [
+    [1000, '🤯', 'Impossible'],
+  ]],
+].map(([title, rows]) => ({
+  title,
+  tiers: rows.map(([from, emoji, name, { rainbow = false } = {}]) => ({ from, emoji, name, rainbow })),
+}));
+
+// Every tier, in ascending order
+const EFFORT_TIERS = EFFORT_CHAPTERS.flatMap(chapter => chapter.tiers);
+
+// The rest of what's shown about a tier or chapter, filled in once here:
+// what it can only know from its neighbours (its place and where it ends),
+// and the tier's name as a block's ("Lucky Block"; the rainbow tiers shout
+// all of theirs, "MIRACLE BLOCK")
+const effortRange = (from, next) => next === undefined ? `${from}%+` : `${from}–${next}%`;
+EFFORT_TIERS.forEach((tier, i) => {
+  tier.index = i;
+  tier.range = effortRange(tier.from, EFFORT_TIERS[i + 1]?.from);
+  tier.blockName = tier.rainbow ? `${tier.name} BLOCK` : `${tier.name} Block`;
+});
+EFFORT_CHAPTERS.forEach((chapter, i) => {
+  chapter.range = effortRange(chapter.tiers[0].from, EFFORT_CHAPTERS[i + 1]?.tiers[0].from);
+});
 
 // Rounded to the 2 decimals it's displayed with, so the tier always agrees
 // with the number shown next to it (24.996% shows as "25.00%", so it has to
-// land in the 25–50% tier, not 0–25%).
+// land in the 25–50% tier, not 5–25%).
 function blockEffortPct(b) {
   const shares  = Number(b.shares);
   const netDiff = Number(b.network_difficulty);
@@ -1214,13 +1266,41 @@ function blockEffortPct(b) {
   return Math.round(pct * 100) / 100;
 }
 
-// Lower bound inclusive: exactly 25.00% is "Lucky", not "Very Lucky".
+// The tier an effort falls in: { index, from, range, emoji, name, blockName,
+// rainbow }. Lower bound inclusive: exactly 25.00% is "Lucky", not "Very
+// Lucky".
 function effortTier(pct) {
-  const i = Math.min(Math.floor(pct / EFFORT_TIER_STEP), EFFORT_TIERS.length - 1);
-  const [emoji, name] = EFFORT_TIERS[i];
-  const lo = i * EFFORT_TIER_STEP;
-  const range = i === EFFORT_TIERS.length - 1 ? `${lo}%+` : `${lo}–${lo + EFFORT_TIER_STEP}%`;
-  return { emoji, name, range };
+  let i = EFFORT_TIERS.length - 1;
+  while (i > 0 && pct < EFFORT_TIERS[i].from) i--;
+  return EFFORT_TIERS[i];
+}
+
+// Colours in style.css's effort-rainbow keyframes, one step each
+const EFFORT_RAINBOW_STEPS = 7;
+
+// A tier's name as a <span>. The rainbow tier's gets one <span> per letter,
+// each cycling through the same colours one step behind the letter before
+// it, so the rainbow travels along the word a letter at a time (like
+// Claude Code's "ultrathink"). Spaces don't take a step.
+function buildEffortName(text, rainbow) {
+  const el = document.createElement('span');
+  if (!rainbow) {
+    el.textContent = text;
+    return el;
+  }
+  el.className = 'effort-rainbow';
+  let n = 0;
+  for (const ch of text) {
+    if (ch === ' ') { el.append(' '); continue; }
+    const letter = document.createElement('span');
+    letter.textContent = ch;
+    // How many steps ahead in the cycle this letter starts (see the
+    // animation-delay in style.css): letter n shows the colour letter 0
+    // showed n steps ago
+    letter.style.setProperty('--ahead', (EFFORT_RAINBOW_STEPS - n++ % EFFORT_RAINBOW_STEPS) % EFFORT_RAINBOW_STEPS);
+    el.append(letter);
+  }
+  return el;
 }
 
 function formatEffortPct(pct) {
@@ -1231,7 +1311,7 @@ function formatEffortPct(pct) {
 // the Home page's Current Effort card
 function fillEffortTier(el, pct) {
   const t = effortTier(pct);
-  el.textContent = `${t.emoji} ${t.name}`;
+  el.replaceChildren(`${t.emoji} `, buildEffortName(t.name, t.rainbow));
   el.title = `${t.range} effort`;
 }
 
@@ -1272,30 +1352,176 @@ function buildEffortAverageCard(windowSize, isAll, avg, firstHeight, lastHeight)
   return card;
 }
 
-// `entries` is getFoundBlocks()'s list (oldest first). The "All" average
-// needs every block's file; getBlockDetails() caches them, so the ones the
-// Blocks list shows on its first page (10 per page) aren't downloaded twice,
-// and a pool with up to 10 blocks costs no extra requests at all.
-// They're requested newest first, as this runs just before the list asks
-// for its first page.
-async function renderEffortAverages(entries) {
+// The two parts of the Blocks page that need every block's effort, not just
+// the current page's: the average cards above the list and the sticker
+// collection below it. `entries` is getFoundBlocks()'s list (oldest first).
+// getBlockDetails() caches the files, so the ones the list shows on its
+// first page (BLOCKS_PAGE_SIZE) aren't downloaded twice, and a pool with no
+// more blocks than that costs no extra requests. They're requested newest
+// first, as this runs just before the list asks for its first page.
+async function renderEffortExtras(entries) {
+  const details = await getBlockDetailsNewestFirst(entries);
+  // effort is null for a block whose file couldn't be loaded
+  const blocks = details.map(b => ({ height: b.height, effort: blockEffortPct(b) }));
+  renderEffortAverages(blocks);
+  renderEffortCollection(blocks);
+}
+
+// `blocks`: [{ height, effort }], oldest first
+function renderEffortAverages(blocks) {
   const grid = document.getElementById('blocks-effort-grid');
-  const windows = effortAverageWindows(entries.length);
+  const windows = effortAverageWindows(blocks.length);
   if (!grid || windows.length === 0) return;
 
-  const efforts = (await getBlockDetailsNewestFirst(entries)).map(blockEffortPct);
-  const newest  = entries[entries.length - 1].height;
+  const newest = blocks[blocks.length - 1].height;
 
   grid.innerHTML = '';
   windows.forEach(n => {
-    const slice = efforts.slice(-n);
+    const slice = blocks.slice(-n);
     // A failed file fetch leaves a gap — rather than quietly averaging fewer
     // blocks than the label claims, show a dash for that window.
-    const avg = slice.every(e => e != null) ? slice.reduce((sum, e) => sum + e, 0) / n : null;
-    grid.appendChild(buildEffortAverageCard(n, n === entries.length, avg, entries[entries.length - n].height, newest));
+    const avg = slice.every(b => b.effort != null) ? slice.reduce((sum, b) => sum + b.effort, 0) / n : null;
+    grid.appendChild(buildEffortAverageCard(n, n === blocks.length, avg, slice[0].height, newest));
   });
   grid.classList.remove('hidden');
 }
+
+// ── Block Effort Collection ──────────────────────────────
+// A sticker album under the Blocks list: one slot per effort tier, a page
+// per chapter. Every found block is a sticker of its tier's emoji with the
+// block's number written on it; a tier no block has hit yet keeps an empty
+// slot showing the sticker's outline.
+
+// Past this many, a slot shows "+N more" instead of ever more stickers
+const COLLECTION_MAX_STICKERS = 4;
+
+// `blocks`: [{ height, effort }], oldest first
+function renderEffortCollection(blocks) {
+  const wrap  = document.getElementById('effort-collection');
+  const panel = document.getElementById('effort-collection-panel');
+  if (!wrap || !panel) return;
+
+  // Each tier's blocks, newest first
+  const found = EFFORT_TIERS.map(() => []);
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (blocks[i].effort != null) found[effortTier(blocks[i].effort).index].push(blocks[i]);
+  }
+  const collected = found.filter(tierBlocks => tierBlocks.length > 0).length;
+  document.getElementById('effort-collection-count').textContent = `${collected} / ${EFFORT_TIERS.length}`;
+
+  const intro = document.createElement('p');
+  intro.className = 'effort-collection-intro';
+  intro.textContent = 'Every block the pool finds earns the sticker of its effort level, with the block\'s number written on it. Empty slots are levels no block has hit yet.';
+  const unloaded = blocks.filter(b => b.effort == null).length;
+  if (unloaded) intro.textContent += ` ${unloaded} block${unloaded === 1 ? '' : 's'} couldn't be loaded, so ${unloaded === 1 ? 'its sticker is' : 'their stickers are'} missing for now.`;
+
+  const pages = EFFORT_CHAPTERS.map(chapter => {
+    const head = document.createElement('div');
+    head.className = 'effort-chapter-head';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'effort-chapter-title';
+    titleEl.textContent = chapter.title;
+    const rangeEl = document.createElement('span');
+    rangeEl.textContent = `${chapter.range} effort`;
+    const countEl = document.createElement('span');
+    countEl.className = 'effort-chapter-count';
+    countEl.textContent = `${chapter.tiers.filter(t => found[t.index].length > 0).length} / ${chapter.tiers.length}`;
+    head.append(titleEl, rangeEl, countEl);
+
+    const grid = document.createElement('div');
+    grid.className = 'effort-slot-grid';
+    chapter.tiers.forEach(t => grid.appendChild(buildEffortSlot(t, found[t.index])));
+
+    const page = document.createElement('div');
+    page.append(head, grid);
+    return page;
+  });
+
+  panel.replaceChildren(intro, ...pages);
+  wrap.classList.remove('hidden');
+}
+
+// One tier's slot: its stickers (or its empty outline), name and range.
+// `t`: the tier (see EFFORT_TIERS); `tierBlocks`: its [{ height, effort }],
+// newest first.
+function buildEffortSlot(t, tierBlocks) {
+  const isFound = tierBlocks.length > 0;
+
+  const slot = document.createElement('div');
+  slot.className = 'effort-slot' + (isFound ? '' : ' effort-slot-empty');
+
+  const stickers = document.createElement('div');
+  stickers.className = 'effort-slot-stickers';
+  if (isFound) {
+    tierBlocks.slice(0, COLLECTION_MAX_STICKERS).forEach(b => stickers.appendChild(buildEffortSticker(t.emoji, b)));
+  } else {
+    // The emoji's silhouette (see the filter in style.css), like the
+    // printed outline an album has where a sticker goes
+    const mark = document.createElement('div');
+    mark.className = 'effort-slot-mark';
+    mark.setAttribute('aria-hidden', 'true');
+    const shape = document.createElement('span');
+    shape.textContent = t.emoji;
+    mark.appendChild(shape);
+    stickers.appendChild(mark);
+  }
+  slot.appendChild(stickers);
+
+  // A rainbow tier's name keeps its lettering (the letter-spacing of
+  // .effort-rainbow), but only gets its colours once it's collected
+  const nameEl = buildEffortName(t.blockName, t.rainbow && isFound);
+  nameEl.classList.add('effort-slot-name');
+  if (t.rainbow) nameEl.classList.add('effort-rainbow');
+  slot.appendChild(nameEl);
+
+  const rangeEl = document.createElement('div');
+  rangeEl.className = 'effort-slot-range';
+  rangeEl.textContent = `${t.range} effort`;
+  slot.appendChild(rangeEl);
+
+  const extra = tierBlocks.slice(COLLECTION_MAX_STICKERS);
+  if (extra.length) {
+    const moreEl = document.createElement('div');
+    moreEl.className = 'effort-slot-more';
+    moreEl.textContent = `+${extra.length} more`;
+    moreEl.title = extra.map(b => '#' + b.height).join(', ');
+    slot.appendChild(moreEl);
+  }
+
+  return slot;
+}
+
+function buildEffortSticker(emoji, block) {
+  const sticker = document.createElement('div');
+  sticker.className = 'effort-sticker';
+  sticker.title = `Block #${block.height} · ${formatEffortPct(block.effort)} effort`;
+
+  const face = document.createElement('span');
+  face.className = 'effort-sticker-emoji';
+  face.setAttribute('aria-hidden', 'true');
+  face.textContent = emoji;
+
+  const num = document.createElement('span');
+  num.className = 'effort-sticker-num';
+  num.textContent = '#' + block.height;
+
+  sticker.append(face, num);
+  return sticker;
+}
+
+// Opens or closes an accordion (this one, and each block's Best 13):
+// `toggle` is its button, `panel` what the button shows and hides. Returns
+// whether it's now open.
+function toggleAccordion(toggle, panel) {
+  const open = toggle.getAttribute('aria-expanded') !== 'true';
+  toggle.setAttribute('aria-expanded', String(open));
+  panel.classList.toggle('hidden', !open);
+  return open;
+}
+
+document.getElementById('effort-collection-toggle').addEventListener('click', e => {
+  toggleAccordion(e.currentTarget, document.getElementById('effort-collection-panel'));
+});
 
 // ── Blocks ──────────────────────────────────────────────
 
@@ -1375,7 +1601,7 @@ function buildExplorerLink(explorerId) {
   return link;
 }
 
-// "🌅 66.39% effort · Early Block", or null when the block file carries no
+// "🐦 66.39% effort · Early Bird Block", or null when the block file carries no
 // effort data at all
 function buildBlockEffort(b) {
   const effort = blockEffortPct(b);
@@ -1384,15 +1610,14 @@ function buildBlockEffort(b) {
   const t = effortTier(effort);
   const effortEl = document.createElement('div');
   effortEl.className = 'block-effort';
-  effortEl.title = `${t.range} effort: ${t.name} Block`;
+  effortEl.title = `${t.range} effort: ${t.blockName}`;
 
   const pctEl = document.createElement('span');
   pctEl.className = 'effort-pct' + (effort >= 100 ? ' effort-unlucky' : '');
   pctEl.textContent = formatEffortPct(effort);
 
-  const nameEl = document.createElement('span');
-  nameEl.className = 'effort-name';
-  nameEl.textContent = `${t.name} Block`;
+  const nameEl = buildEffortName(t.blockName, t.rainbow);
+  nameEl.classList.add('effort-name');
 
   effortEl.append(`${t.emoji} `, pctEl, ' effort · ', nameEl);
   return effortEl;
@@ -1411,17 +1636,15 @@ function buildBlockPayouts(b, finder, payouts) {
   toggle.className = 'block-payouts-toggle';
   toggle.setAttribute('aria-expanded', 'false');
   toggle.setAttribute('aria-controls', panelId);
-  toggle.innerHTML = 'Best 13 <span class="block-payouts-caret" aria-hidden="true">▾</span>';
+  toggle.innerHTML = 'Best 13 <span class="toggle-caret" aria-hidden="true">▾</span>';
 
   const panel = document.createElement('div');
   panel.className = 'block-payouts hidden';
   panel.id = panelId;
 
   toggle.addEventListener('click', () => {
-    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    const open = toggleAccordion(toggle, panel);
     if (open && !panel.hasChildNodes()) panel.innerHTML = renderBlockPayoutsHtml(b, finder, payouts);
-    toggle.setAttribute('aria-expanded', String(open));
-    panel.classList.toggle('hidden', !open);
   });
 
   // Same as the Best 13 page: clicking an address opens its My Stats
@@ -1565,8 +1788,9 @@ async function loadBlocks() {
     pendingBlocksPage = null;
 
     loading.classList.add('hidden');
-    // Not awaited: the list shouldn't wait on (or be broken by) the averages.
-    renderEffortAverages(entries).catch(err => console.warn('Effort averages unavailable:', err.message));
+    // Not awaited: the list shouldn't wait on (or be broken by) the effort
+    // averages and collection.
+    renderEffortExtras(entries).catch(err => console.warn('Effort averages/collection unavailable:', err.message));
     await renderBlocksPage();
 
     blocksLoaded = true;
