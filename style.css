@@ -1286,7 +1286,7 @@ code.connect-value {
 }
 
 /* A tier's place on the page: its stickers, then its text (name, range,
-   "+N more") */
+   "+N more", movie quote) */
 .effort-slot {
   display: grid;
   align-content: start;
@@ -1544,6 +1544,24 @@ code.connect-value {
 .effort-slot-more {
   margin-top: .15rem;
   color: var(--accent);
+}
+
+/* The tier's movie quote, printed under the slot like a caption */
+.effort-slot-quote {
+  max-width: 13rem;
+  margin-top: .5rem;
+  font-size: .72rem;
+  font-style: italic;
+  line-height: 1.4;
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.effort-slot-quote cite {
+  display: block;
+  margin-top: .1rem;
+  font-style: normal;
+  opacity: .75;
 }
 
 /* The narrowest phones: smaller stickers, so a pile still fits its slot */

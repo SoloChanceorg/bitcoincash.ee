@@ -1234,6 +1234,67 @@ const EFFORT_CHAPTERS = [
   tiers: rows.map(([from, emoji, name, { rainbow = false } = {}]) => ({ from, emoji, name, rainbow })),
 }));
 
+// A movie line for every tier, printed under its slot in the sticker album:
+// one that suits the tier's emoji and how the round went. By tier name, as
+// [line, who says it, the film].
+const EFFORT_QUOTES = {
+  // Luck
+  'MIRACLE':          ["It's so fluffy I'm gonna die!", 'Agnes', 'Despicable Me (2010)'],
+  'AMAZING':          ['We must be over the rainbow!', 'Dorothy', 'The Wizard of Oz (1939)'],
+  'Extremely Lucky':  ['This is me. This is how I win.', 'Howard Ratner', 'Uncut Gems (2019)'],
+  'Very Lucky':       ['May the odds be ever in your favor.', 'Effie Trinket', 'The Hunger Games (2012)'],
+  'Lucky':            ["You've got to ask yourself one question: ‘Do I feel lucky?’", 'Harry Callahan', 'Dirty Harry (1971)'],
+  'Early Bird':       ['I feel the need… the need for speed!', 'Maverick and Goose', 'Top Gun (1986)'],
+  'On Target':        ['Stay on target.', 'Gold Five', 'Star Wars (1977)'],
+  // Running Late
+  'Fashionably Late': ['A wizard is never late… He arrives precisely when he means to.', 'Gandalf', 'The Lord of the Rings: The Fellowship of the Ring (2001)'],
+  'Overdue':          ["It's been 84 years…", 'Rose', 'Titanic (1997)'],
+  'Slowpoke':         ['There are no accidents.', 'Master Oogway', 'Kung Fu Panda (2008)'],
+  'Dry Spell':        ['Oh, what a day! What a lovely day!', 'Nux', 'Mad Max: Fury Road (2015)'],
+  // The Climb
+  'Uphill':           ["It's about how hard you can get hit and keep moving forward.", 'Rocky Balboa', 'Rocky Balboa (2006)'],
+  'Grueling':         ['Inconceivable!', 'Vizzini', 'The Princess Bride (1987)'],
+  'Brutal':           ['Milk was a bad choice.', 'Ron Burgundy', 'Anchorman: The Legend of Ron Burgundy (2004)'],
+  'Stubborn':         ["'Tis but a scratch.", 'The Black Knight', 'Monty Python and the Holy Grail (1975)'],
+  // Storms
+  'Stormy':           ["It's alive! It's alive!", 'Dr. Frankenstein', 'Frankenstein (1931)'],
+  'Thunderstorm':     ['1.21 gigawatts!', 'Doc Brown', 'Back to the Future (1985)'],
+  'Hurricane':        ['You call this a storm?', 'Lieutenant Dan', 'Forrest Gump (1994)'],
+  'Tornado':          ['We got cows.', 'Melissa', 'Twister (1996)'],
+  // Disasters
+  'Blizzard':         ["It's gonna be cold, it's gonna be grey…", 'Phil Connors', 'Groundhog Day (1993)'],
+  'Avalanche':        ["So you're telling me there's a chance.", 'Lloyd Christmas', 'Dumb and Dumber (1994)'],
+  'Volcanic':         ["It's over, Anakin! I have the high ground!", 'Obi-Wan Kenobi', 'Star Wars: Episode III – Revenge of the Sith (2005)'],
+  'Tsunami':          ["Those aren't mountains. They're waves.", 'Cooper', 'Interstellar (2014)'],
+  // Legends
+  'Epic':             ['Are you not entertained?', 'Maximus', 'Gladiator (2000)'],
+  'Heroic':           ['I can do this all day.', 'Steve Rogers', 'Captain America: The First Avenger (2011)'],
+  'Mythic':           ['I am fire. I am death.', 'Smaug', 'The Hobbit: The Desolation of Smaug (2013)'],
+  'Legendary':        ['Heroes get remembered, but legends never die.', 'Babe Ruth', 'The Sandlot (1993)'],
+  // Giants
+  'Colossal':         ['Dum-dum, you give me gum-gum!', 'Easter Island Head', 'Night at the Museum (2006)'],
+  'Mammoth':          ["I'm not fat. It's all this fur. It makes me look poofy.", 'Manny', 'Ice Age (2002)'],
+  'Leviathan':        ["You're gonna need a bigger boat.", 'Chief Brody', 'Jaws (1975)'],
+  'Kraken':           ['Release the Kraken!', 'Zeus', 'Clash of the Titans (2010)'],
+  // Horror
+  'Haunted':          ['I see dead people.', 'Cole Sear', 'The Sixth Sense (1999)'],
+  'Cursed':           ["You best start believing in ghost stories… You're in one.", 'Barbossa', 'Pirates of the Caribbean: The Curse of the Black Pearl (2003)'],
+  'Nightmare':        ["Whatever you do, don't fall asleep.", 'Nancy Thompson', 'A Nightmare on Elm Street (1984)'],
+  'Doomed':           ['Game over, man! Game over!', 'Hudson', 'Aliens (1986)'],
+  // Underworld
+  'Inferno':          ['I love the smell of napalm in the morning.', 'Lt. Col. Kilgore', 'Apocalypse Now (1979)'],
+  'Demonic':          ["The greatest trick the devil ever pulled was convincing the world he didn't exist.", 'Verbal Kint', 'The Usual Suspects (1995)'],
+  'Abyssal':          ['I show you how deep the rabbit hole goes.', 'Morpheus', 'The Matrix (1999)'],
+  'Hell':             ["You tell 'em I'm coming, and hell's coming with me.", 'Wyatt Earp', 'Tombstone (1993)'],
+  // Cosmic
+  'Apocalyptic':      ['A strange game. The only winning move is not to play.', 'Joshua', 'WarGames (1983)'],
+  'Extinction':       ['Life, uh, finds a way.', 'Ian Malcolm', 'Jurassic Park (1993)'],
+  'Supernova':        ['Think you used enough dynamite there, Butch?', 'Sundance Kid', 'Butch Cassidy and the Sundance Kid (1969)'],
+  'Black Hole':       ["I'm sorry, Dave. I'm afraid I can't do that.", 'HAL 9000', '2001: A Space Odyssey (1968)'],
+  // Off the Chart
+  'Bad Joke':         ["You know the thing about chaos? It's fair.", 'Joker', 'The Dark Knight (2008)'],
+};
+
 // Every tier, in ascending order
 const EFFORT_TIERS = EFFORT_CHAPTERS.flatMap(chapter => chapter.tiers);
 
@@ -1246,6 +1307,7 @@ EFFORT_TIERS.forEach((tier, i) => {
   tier.index = i;
   tier.range = effortRange(tier.from, EFFORT_TIERS[i + 1]?.from);
   tier.blockName = tier.rainbow ? `${tier.name} BLOCK` : `${tier.name} Block`;
+  tier.quote = EFFORT_QUOTES[tier.name] ?? null;
 });
 EFFORT_CHAPTERS.forEach((chapter, i) => {
   chapter.range = effortRange(chapter.tiers[0].from, EFFORT_CHAPTERS[i + 1]?.tiers[0].from);
@@ -1263,7 +1325,7 @@ function blockEffortPct(b) {
 }
 
 // The tier an effort falls in: { index, from, range, emoji, name, blockName,
-// rainbow }. Lower bound inclusive: exactly 25.00% is "Lucky", not "Very
+// rainbow, quote }. Lower bound inclusive: exactly 25.00% is "Lucky", not "Very
 // Lucky".
 function effortTier(pct) {
   let i = EFFORT_TIERS.length - 1;
@@ -1536,8 +1598,8 @@ function buildEffortSlotMark(t) {
   return mark;
 }
 
-// Under the slot: the tier's name and range, and "+N more" for the blocks
-// that didn't fit on the pile
+// Under the slot: the tier's name and range, "+N more" for the blocks that
+// didn't fit on the pile, and the tier's movie quote
 function buildEffortSlotText(t, tierBlocks) {
   const text = document.createElement('div');
   text.className = 'effort-slot-text';
@@ -1563,7 +1625,26 @@ function buildEffortSlotText(t, tierBlocks) {
     text.appendChild(moreEl);
   }
 
+  if (t.quote) text.appendChild(buildEffortSlotQuote(t.quote));
+
   return text;
+}
+
+// “You know the thing about chaos? It's fair.” — Joker (the film it's from
+// shows on hover)
+function buildEffortSlotQuote([line, saidBy, film]) {
+  const quote = document.createElement('blockquote');
+  quote.className = 'effort-slot-quote';
+  quote.title = film;
+
+  const lineEl = document.createElement('p');
+  lineEl.textContent = `“${line}”`;
+
+  const saidByEl = document.createElement('cite');
+  saidByEl.textContent = `— ${saidBy}`;
+
+  quote.append(lineEl, saidByEl);
+  return quote;
 }
 
 function buildEffortSticker(emoji, block) {
