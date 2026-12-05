@@ -120,17 +120,20 @@
           <div class="stat-label">Blocks Found</div>
           <div class="stat-value skeleton">—</div>
         </div>
-        <div class="card stat-card" id="stat-uptime">
-          <div class="stat-label">Uptime</div>
+        <div class="card stat-card" id="stat-lastblock">
+          <div class="stat-label">Last Block</div>
           <div class="stat-value skeleton">—</div>
+          <div id="stat-lastblock-sub" class="stat-sub hidden"><a id="stat-lastblock-link" href="#blocks"></a></div>
         </div>
         <div class="card stat-card" id="stat-bestshare">
           <div class="stat-label">Best Share</div>
           <div class="stat-value skeleton">—</div>
+          <div id="stat-bestshare-target" class="stat-sub hidden" title="Network difficulty: a share reaching 100% of it solves a block"></div>
         </div>
         <div class="card stat-card" id="stat-effort">
           <div class="stat-label">Current Effort</div>
           <div class="stat-value skeleton">—</div>
+          <div id="stat-effort-tier" class="stat-sub hidden"></div>
         </div>
       </div>
 
@@ -636,6 +639,8 @@
       </div>
 
       <div id="blocks-loading" class="card text-center">Loading blocks...</div>
+
+      <div id="blocks-effort-grid" class="card-grid effort-avg-grid hidden"></div>
 
       <div id="blocks-list"></div>
 

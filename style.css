@@ -832,29 +832,15 @@ code.connect-value {
 
 /* ── Block rows ── */
 
-/* Named-area grid instead of two wrapping flex columns, so the mobile
-   breakpoint below can rearrange the same elements (status pill next to
-   the height) without a different DOM structure per breakpoint — with
-   the old flex layout, the status pill lived in a second flex column
-   that wrapped as a whole block below the first once it ran out of
-   room, landing well below "Block #N" instead of next to it. */
+/* The card: block info on top (.block-row-main), then a line with the
+   "Best 13 ▾" toggle and the explorer link, then the Best 13 dropdown */
 .block-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  grid-template-areas:
-    "height status"
-    "hash   when"
-    "finder finder";
-  column-gap: 1rem;
-  row-gap: .3rem;
   padding: 1rem 1.5rem;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   margin-bottom: .75rem;
   transition: transform .2s, box-shadow .2s, background .2s;
-  text-decoration: none;
-  color: inherit;
 }
 
 .block-row:hover {
@@ -863,7 +849,23 @@ code.connect-value {
   background: var(--bg-card-hover);
 }
 
-.block-row > * {
+/* Named-area grid instead of two wrapping flex columns, so the mobile
+   breakpoint below can rearrange the same elements (status pill next to
+   the height) without a different DOM structure per breakpoint — with
+   the old flex layout, the status pill lived in a second flex column
+   that wrapped as a whole block below the first once it ran out of
+   room, landing well below "Block #N" instead of next to it. */
+.block-row-main {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-areas:
+    "height effort status"
+    "hash   hash   when";
+  column-gap: 1rem;
+  row-gap: .3rem;
+}
+
+.block-row-main > * {
   min-width: 0;
 }
 
@@ -890,22 +892,161 @@ code.connect-value {
 }
 
 .block-when { grid-area: when; justify-self: end; align-self: center; }
-.block-finder { grid-area: finder; }
+/* "Best 13 ▾" on the left, the explorer link on the right, lined up under
+   the status pill and date above (and still on the right when it's the
+   only one, if a block file failed to load) */
+.block-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  margin-top: .3rem;
+}
+
+.block-actions .block-explorer-link { margin-left: auto; }
+
+/* Pill shape: the Confirmed/Unconfirmed status, and the "Best 13 ▾"
+   toggle and explorer link at the bottom of each block. Ahead of each
+   pill's own rule below, so those can adjust it. */
+.block-status,
+.block-payouts-toggle,
+.block-explorer-link {
+  font-size: .72rem;
+  font-weight: 500;
+  padding: .15rem .55rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* Capitals for the two short labels, not the explorer link's domain */
+.block-status,
+.block-payouts-toggle {
+  text-transform: uppercase;
+  letter-spacing: .03em;
+}
+
+/* The toggle is a <button>, reset to the pill's own font and box */
+.block-payouts-toggle {
+  border: 0;
+  font-family: inherit;
+  line-height: inherit;
+  background: var(--accent-dim);
+  color: var(--accent);
+  cursor: pointer;
+  transition: background .2s;
+}
+
+.block-payouts-toggle:hover { background: var(--accent-glow); }
+
+/* Neutral, not accent: it leaves the site. Less padding on the left,
+   where the logo's own square edge sits. */
+.block-explorer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding-left: .4rem;
+  padding-right: .6rem;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  text-decoration: none;
+  transition: background .2s;
+}
+
+.block-explorer-link:hover { background: rgba(255, 255, 255, 0.12); }
+
+.block-explorer-link img {
+  width: 1.15em;
+  height: 1.15em;
+  border-radius: 3px;
+}
+
+.block-payouts-caret {
+  display: inline-block;
+  transition: transform .2s;
+}
+
+.block-payouts-toggle[aria-expanded="true"] .block-payouts-caret { transform: rotate(180deg); }
+
+.block-payouts {
+  margin-top: .75rem;
+  padding-top: .25rem;
+  border-top: 1px solid var(--border);
+}
+
+.block-payouts-note {
+  color: var(--muted);
+  font-size: .8rem;
+  margin-top: .6rem;
+}
+
+/* tbody/thead added for specificity: .workers-table's right-align rule
+   (td/th:not(:first-child)) is otherwise equal and declared later */
+.block-payouts-table tbody td:nth-child(2),
+.block-payouts-table thead th:nth-child(2) {
+  text-align: left;
+}
+
+/* Unlike the Best 13 page's 3-line clamp, always show the whole address:
+   on a phone this table sits inside a block card, with little width left */
+.block-payouts-table .bs-address {
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
+  max-height: none;
+  min-width: 14ch;
+}
+
+/* "🌅 66.39% effort · Early Block" — see EFFORT_TIERS in app.js */
+.block-effort {
+  grid-area: effort;
+  align-self: center;
+  font-size: .85rem;
+  color: var(--muted);
+}
+
+.effort-pct {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.effort-name { color: var(--text); }
+
+/* Over 100% effort = unluckier than average */
+.effort-pct.effort-unlucky,
+.stat-value.effort-unlucky { color: var(--yellow); }
+
+/* Average-effort cards above the Blocks list. auto-fit (not .card-grid's
+   auto-fill) so 2 cards stretch across the row instead of leaving empty
+   columns beside them. */
+.effort-avg-grid {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  margin-bottom: 1.5rem;
+}
+
+/* A line under a stat card's value: the effort tier ("🌋 Volcanic") on the
+   average cards here and Home's Current Effort card, Home's Best Share
+   card's "% of target" line, and Home's Last Block card's "#height" link */
+.stat-sub {
+  margin-top: .45rem;
+  font-size: .9rem;
+}
+
+.stat-sub a {
+  color: var(--accent);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.stat-sub a:hover { text-decoration: underline; }
 
 .block-status {
   grid-area: status;
   justify-self: end;
   align-self: center;
   display: inline-block;
-  font-size: .72rem;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: .03em;
-  padding: .15rem .55rem;
-  border-radius: 999px;
   background: var(--yellow-bg);
   color: var(--yellow);
-  white-space: nowrap;
 }
 
 .block-status.confirmed {
@@ -1254,16 +1395,25 @@ code.connect-value {
   text-decoration: underline;
 }
 
-.bs-payout-usd {
+/* Small muted line under a payout: the USD value here, and the Finder Bonus
+   under the Block Finder's payout in a found block's Best 13 dropdown */
+.bs-payout-usd,
+.block-payout-sub {
   font-size: .75rem;
   color: var(--muted);
   margin-top: .1rem;
 }
 
+/* Allowed to wrap (the cell itself is nowrap), so "+1.00000008 Finder
+   Bonus" can't widen the Payout column on phones */
+.block-payout-sub { white-space: normal; }
+
 /* The rank number never needs the worker-name ellipsis/max-width this
    cell inherits from .workers-table td:first-child — let it render in
-   full even if the fixed column is tight on very narrow viewports. */
-#bs-payouts-table tbody td:first-child {
+   full even if the fixed column is tight on very narrow viewports. Same
+   for the Rank column of each found block's Best 13 dropdown. */
+#bs-payouts-table tbody td:first-child,
+.block-payouts-table tbody td:first-child {
   overflow: visible;
   text-overflow: clip;
   max-width: none;
@@ -1283,16 +1433,28 @@ code.connect-value {
    .col-bs/.col-payout column tints (same #bs-payouts-table specificity,
    declared later), but still yields to the hover state below (equal
    specificity, hover declared later still). */
-#bs-payouts-table tbody tr.bs-rank-1 td { background: rgba(255, 215, 0, 0.09); }
-#bs-payouts-table tbody tr.bs-rank-2 td { background: rgba(192, 192, 192, 0.09); }
-#bs-payouts-table tbody tr.bs-rank-3 td { background: rgba(205, 127, 50, 0.09); }
+#bs-payouts-table tbody tr.bs-rank-1 td,
+.block-payouts-table tbody tr.bs-rank-1 td { background: rgba(255, 215, 0, 0.09); }
+#bs-payouts-table tbody tr.bs-rank-2 td,
+.block-payouts-table tbody tr.bs-rank-2 td { background: rgba(192, 192, 192, 0.09); }
+#bs-payouts-table tbody tr.bs-rank-3 td,
+.block-payouts-table tbody tr.bs-rank-3 td { background: rgba(205, 127, 50, 0.09); }
 
 /* The mainnet Hashback Bonus's current pick — takes precedence over the
    medal tints above (same specificity, declared later), but still yields
    to the hover state below. */
 #bs-payouts-table tbody tr.bs-hashback-winner td { background: rgba(240, 71, 71, 0.12); }
 
-#bs-payouts-table tbody tr:hover td {
+/* A found block's Block Finder (🏆) in its Best 13 dropdown on the Blocks
+   page — same layering: over the medal tints, under the hover state. */
+.block-payouts-table tbody tr.block-finder-row td { background: rgba(10, 193, 142, 0.12); }
+/* white-space: lets "🥇 1 🏆" drop the 🏆 to a 2nd line on phones rather
+   than widening the Rank column for every row (and squeezing addresses) */
+.block-payouts-table tbody tr.block-finder-row td:first-child { box-shadow: inset 3px 0 0 var(--accent); white-space: normal; }
+.block-payouts-table tbody tr.block-finder-row td:not(:first-child) { color: var(--text); }
+
+#bs-payouts-table tbody tr:hover td,
+.block-payouts-table tbody tr:hover td {
   background: rgba(255, 255, 255, 0.04);
 }
 
@@ -1580,13 +1742,26 @@ code.connect-value {
 
   .footer-inner { flex-direction: column; align-items: center; }
 
-  .block-row {
+  .block-row-main {
     grid-template-columns: 1fr auto;
     grid-template-areas:
       "height status"
+      "effort effort"
       "hash   hash"
-      "when   when"
-      "finder finder";
+      "when   when";
   }
+
+  .block-payouts-table th,
+  .block-payouts-table td {
+    padding-left: .4rem;
+    padding-right: .4rem;
+  }
+  .block-payouts-table th { white-space: normal; }
+
+  /* width:100% makes the auto table layout give the address every spare
+     pixel (Rank and Payout shrink to their narrowest), and the smaller
+     font fits a 54-char CashAddr on 3 lines at a 390px-wide phone */
+  .block-payouts-table tbody td:nth-child(2) { width: 100%; }
+  .block-payouts-table .bs-address { font-size: .78rem; }
   .block-when { justify-self: start; }
 }
