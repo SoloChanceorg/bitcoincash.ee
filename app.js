@@ -91,14 +91,19 @@ function getBlockDetails(entry) {
   return blockDetailsCache.get(entry.name);
 }
 
-// getBlockDetails() for many blocks: resolves in `entries`' own order, but
-// requests the newest first. The API host speaks HTTP/1.1, so a browser
-// fetches only 6 files at a time from it, and the newest blocks are the ones
-// shown first (the Blocks list's first page, the Last Block card). Oldest
-// first, those would sit waiting behind the rest.
+// getBlockDetails() for many blocks: one promise per block of `entries`
+// (getFoundBlocks()'s list, oldest first), newest block first. That's also
+// the order they're requested in, and it matters: the API host speaks
+// HTTP/1.1, so a browser fetches only 6 files at a time from it, and the
+// newest blocks are the ones shown first (the top of the Blocks list, the
+// Last Block card). Oldest first, those would sit waiting behind the rest.
+function requestBlockDetails(entries) {
+  return [...entries].reverse().map(getBlockDetails);
+}
+
+// The same, as one promise for all of them, in `entries`' own order
 async function getBlockDetailsNewestFirst(entries) {
-  const newestFirst = await Promise.all([...entries].reverse().map(getBlockDetails));
-  return newestFirst.reverse();
+  return (await Promise.all(requestBlockDetails(entries))).reverse();
 }
 
 // A block file's solve time (unix seconds), from whichever field it carries
@@ -114,6 +119,7 @@ let userPayoutFinder = null;  // BCH payout if user finds block
 let userPayoutShare  = null;  // BCH payout if someone else finds block
 let bchPrice         = null;  // BCH price in USD
 let blocksLoaded     = false;
+let blocksLoading    = false; // loadBlocks() is at work: a second call would only repeat it
 let bestSharesLoaded = false;
 let bsSortCol = 'bestshare'; // 'bestshare' | 'hashrate' — Best Share is the default sort
 let bsSortDir = 'desc';      // 'desc' | 'asc'
@@ -124,9 +130,6 @@ let bsFinder = null, bsPoolFee = null, bsNetworkDiff = null;
 let bsUsersCount = null, bsWorkersCount = null, bsHashrateDisplay = null;
 let bsHashbackWinnerAddress = null; // address of the mainnet Hashback Bonus's current pick, if it also shows up here
 const HASHBACK_HISTORY_URL = 'https://poolstats.solochance.org/bitcoincashee-hashback-history.json';
-const BLOCKS_PAGE_SIZE = 100;
-let allBlockEntries   = null; // newest-first, populated once per page load
-let currentBlocksPage = 1;
 let lastLookupAddr    = null; // guards against routeFromHash() re-triggering doLookup()
 
 // Declared here (rather than down in their own sections) because
@@ -145,10 +148,6 @@ const navBtns = document.querySelectorAll('.nav-btn');
 const sections = document.querySelectorAll('.section');
 const VALID_SECTIONS = ['home', 'connect', 'mystats', 'blocks', 'bestshares', 'faq'];
 
-// Set by routeFromHash() when a "blocks/<n>" deep link is opened before the
-// block list has loaded; loadBlocks() consumes it once entries are fetched.
-let pendingBlocksPage = null;
-
 // Reassigned once the chart module below finishes initializing. showSection()
 // runs synchronously during the initial routeFromHash() call, which happens
 // before that module's `let`/`const` declarations further down the script
@@ -166,9 +165,9 @@ function showSection(id) {
   if (id === 'home') refreshPoolChartOnShow();
 }
 
-// Navigating always goes through the URL hash, so the current section (and,
-// for Blocks, the current page) is always copyable and survives a reload.
-// Setting the same hash again wouldn't fire 'hashchange', so show directly.
+// Navigating always goes through the URL hash, so the current section is
+// always copyable and survives a reload. Setting the same hash again
+// wouldn't fire 'hashchange', so show directly.
 function navigateTo(id) {
   const current = location.hash.replace('#', '').split('/')[0] || 'home';
   if (current === id) showSection(id);
@@ -179,19 +178,16 @@ navBtns.forEach(btn => {
   btn.addEventListener('click', () => navigateTo(btn.dataset.section));
 });
 
-// Handle hash-based navigation — also supports "blocks/<page>" deep links
+// Handle hash-based navigation
 function routeFromHash() {
   const raw = location.hash.replace('#', '') || 'home';
   const [id, rest] = raw.split('/');
   const section = VALID_SECTIONS.includes(id) ? id : 'home';
 
-  if (section === 'blocks' && rest) {
-    const page = parseInt(rest, 10);
-    if (page > 0) {
-      if (allBlockEntries) { currentBlocksPage = page; renderBlocksPage(); }
-      else pendingBlocksPage = page;
-    }
-  }
+  // The Blocks list had numbered pages once, and put the page in the URL
+  // ("#blocks/2"). Such a link still opens the list, now all on one page,
+  // and drops the number.
+  if (section === 'blocks' && rest) history.replaceState(null, '', '#blocks');
 
   // "#mystats/<address>" deep-links straight into a lookup. Using
   // getElementById here (instead of the addrInput const) since this can run
@@ -1352,15 +1348,12 @@ function buildEffortAverageCard(windowSize, isAll, avg, firstHeight, lastHeight)
   return card;
 }
 
-// The two parts of the Blocks page that need every block's effort, not just
-// the current page's: the average cards above the list and the sticker
-// collection below it. `entries` is getFoundBlocks()'s list (oldest first).
-// getBlockDetails() caches the files, so the ones the list shows on its
-// first page (BLOCKS_PAGE_SIZE) aren't downloaded twice, and a pool with no
-// more blocks than that costs no extra requests. They're requested newest
-// first, as this runs just before the list asks for its first page.
-async function renderEffortExtras(entries) {
-  const details = await getBlockDetailsNewestFirst(entries);
+// The two parts of the Blocks page made from every block's effort at once:
+// the average cards above the list and the sticker collection below it.
+// `files` is requestBlockDetails()'s list, the same one the list's rows are
+// made from (see loadBlocks()).
+async function renderEffortExtras(files) {
+  const details = (await Promise.all(files)).reverse(); // oldest first
   // effort is null for a block whose file couldn't be loaded
   const blocks = details.map(b => ({ height: b.height, effort: blockEffortPct(b) }));
   renderEffortAverages(blocks);
@@ -1386,14 +1379,56 @@ function renderEffortAverages(blocks) {
   grid.classList.remove('hidden');
 }
 
-// ── Block Effort Collection ──────────────────────────────
-// A sticker album under the Blocks list: one slot per effort tier, a page
-// per chapter. Every found block is a sticker of its tier's emoji with the
-// block's number written on it; a tier no block has hit yet keeps an empty
-// slot showing the sticker's outline.
+// ── Block Effort Sticker Collection ──────────────────────
+// A sticker album under the Blocks list: one slot per effort tier, a
+// double page per chapter. Every found block is a sticker of its tier's
+// emoji with the block's number written on it; a tier no block has hit yet
+// keeps an empty slot showing the sticker's outline. A tier has just the
+// one slot, so when more blocks hit it their stickers pile up on it, like
+// doubles stuck into an album by mistake.
 
-// Past this many, a slot shows "+N more" instead of ever more stickers
-const COLLECTION_MAX_STICKERS = 4;
+// Where each sticker of a slot goes, in the order they're stuck on:
+// [right, up], in sticker widths and heights from the slot. The first sits
+// in the slot; the rest climb in rows above it, two to the sides, then one
+// in the middle, each row over the one below. A row starts a little above
+// the numbers of the stickers under it, so the numbers stay readable
+// however crooked wearEffortSticker() sticks each one on. Which side a
+// slot's pile starts on is the slot's own: buildEffortSlotStickers()
+// mirrors this for about half of them.
+const STICKER_PILE = [
+  [0, 0],
+  [0.6, 0.42], [-0.6, 0.38],
+  [0.08, 0.82],
+  [0.52, 1.24], [-0.58, 1.2],
+  [-0.08, 1.64],
+  [0.6, 2.06], [-0.5, 2.02],
+  [0.1, 2.46],
+];
+
+// Added to a slot's number to seed which side its pile starts on (one that
+// gives a good mix of sides from slot to slot, in every chapter)
+const PILE_SIDE_SEED = 133;
+
+// Past this many, a slot says "+N more" instead of piling on ever more
+const COLLECTION_MAX_STICKERS = STICKER_PILE.length;
+
+// How worn the stickers are (see wearEffortSticker()), in one place, to
+// make them tidier or scruffier: how far one can lean or sit off its place,
+// how far off-centre its print can be, and the share of stickers that get
+// each flaw.
+const STICKER_WEAR = {
+  tilt:     [1.5, 9],                // degrees to either side: as good as straight, to crooked
+  nudge:    1.5,                     // px off its place, any way
+  printOff: 1.2,                     // px the print is off-centre
+  misprint: { share: 0.12, printOff: 5 },
+  aged:     0.22,                    // yellowed
+  faded:    0.12,
+  creased:  0.22,
+  bubbled:  0.15,                    // an air bubble under it
+  peeled:   0.26,                    // a corner curling up
+  torn:     0.07,                    // a corner torn off (never the peeled ones)
+  lifted:   0.18,                    // an edge not pressed down
+};
 
 // `blocks`: [{ height, effort }], oldest first
 function renderEffortCollection(blocks) {
@@ -1415,7 +1450,7 @@ function renderEffortCollection(blocks) {
   const unloaded = blocks.filter(b => b.effort == null).length;
   if (unloaded) intro.textContent += ` ${unloaded} block${unloaded === 1 ? '' : 's'} couldn't be loaded, so ${unloaded === 1 ? 'its sticker is' : 'their stickers are'} missing for now.`;
 
-  const pages = EFFORT_CHAPTERS.map(chapter => {
+  const spreads = EFFORT_CHAPTERS.map((chapter, i) => {
     const head = document.createElement('div');
     head.className = 'effort-chapter-head';
     const titleEl = document.createElement('span');
@@ -1432,52 +1467,92 @@ function renderEffortCollection(blocks) {
     grid.className = 'effort-slot-grid';
     chapter.tiers.forEach(t => grid.appendChild(buildEffortSlot(t, found[t.index])));
 
-    const page = document.createElement('div');
-    page.append(head, grid);
-    return page;
+    // The album open at this chapter: its two pages, numbered in their
+    // corners (see .effort-spread in style.css)
+    const spread = document.createElement('div');
+    spread.className = 'effort-spread';
+    spread.dataset.pageLeft = 2 * i + 1;
+    spread.dataset.pageRight = 2 * i + 2;
+    spread.append(head, grid);
+    return spread;
   });
 
-  panel.replaceChildren(intro, ...pages);
+  panel.replaceChildren(intro, ...spreads);
   wrap.classList.remove('hidden');
 }
 
-// One tier's slot: its stickers (or its empty outline), name and range.
-// `t`: the tier (see EFFORT_TIERS); `tierBlocks`: its [{ height, effort }],
-// newest first.
+// One tier's slot: its stickers on the outline printed for them, then its
+// name and range. `t`: the tier (see EFFORT_TIERS); `tierBlocks`: its
+// [{ height, effort }], newest first.
 function buildEffortSlot(t, tierBlocks) {
-  const isFound = tierBlocks.length > 0;
-
   const slot = document.createElement('div');
-  slot.className = 'effort-slot' + (isFound ? '' : ' effort-slot-empty');
+  slot.className = 'effort-slot' + (tierBlocks.length ? '' : ' effort-slot-empty');
+  slot.append(buildEffortSlotStickers(t, tierBlocks), buildEffortSlotText(t, tierBlocks));
+  return slot;
+}
 
+// The slot as the album has it printed, with the tier's stickers on it
+function buildEffortSlotStickers(t, tierBlocks) {
   const stickers = document.createElement('div');
   stickers.className = 'effort-slot-stickers';
-  if (isFound) {
-    tierBlocks.slice(0, COLLECTION_MAX_STICKERS).forEach(b => stickers.appendChild(buildEffortSticker(t.emoji, b)));
-  } else {
-    // The emoji's silhouette (see the filter in style.css), like the
-    // printed outline an album has where a sticker goes
-    const mark = document.createElement('div');
-    mark.className = 'effort-slot-mark';
-    mark.setAttribute('aria-hidden', 'true');
-    const shape = document.createElement('span');
-    shape.textContent = t.emoji;
-    mark.appendChild(shape);
-    stickers.appendChild(mark);
-  }
-  slot.appendChild(stickers);
+  stickers.appendChild(buildEffortSlotMark(t));
+
+  // The tier's newest blocks, stuck on oldest first: the first goes into
+  // the slot and the rest pile up over it, the newest on top
+  const shown = tierBlocks.slice(0, COLLECTION_MAX_STICKERS).reverse();
+  // The pile as in STICKER_PILE or its mirror image: random, but always the
+  // same for a slot, so a pile doesn't flip over when a block is added
+  const side = seededRandom(t.index + PILE_SIDE_SEED)() < 0.5 ? -1 : 1;
+  shown.forEach((b, i) => {
+    const [right, up] = STICKER_PILE[i];
+    const sticker = buildEffortSticker(t.emoji, b);
+    sticker.style.transform = `translate(${side * right * 100}%, ${-up * 100}%)`;
+    stickers.appendChild(sticker);
+  });
+  // The room the pile needs above the slot (see style.css)
+  const rise = Math.max(0, ...STICKER_PILE.slice(0, shown.length).map(([, up]) => up));
+  stickers.style.setProperty('--rise', rise);
+
+  return stickers;
+}
+
+// What an album has printed where a sticker goes: an outline, the
+// sticker's shape (the emoji's silhouette, see the filter in style.css)
+// and the slot's number. It stays under the stickers.
+function buildEffortSlotMark(t) {
+  const mark = document.createElement('div');
+  mark.className = 'effort-slot-mark';
+  mark.setAttribute('aria-hidden', 'true');
+
+  const shape = document.createElement('span');
+  shape.className = 'effort-slot-shape';
+  shape.textContent = t.emoji;
+
+  const slotNo = document.createElement('span');
+  slotNo.className = 'effort-slot-no';
+  slotNo.textContent = `No. ${t.index + 1}`;
+
+  mark.append(shape, slotNo);
+  return mark;
+}
+
+// Under the slot: the tier's name and range, and "+N more" for the blocks
+// that didn't fit on the pile
+function buildEffortSlotText(t, tierBlocks) {
+  const text = document.createElement('div');
+  text.className = 'effort-slot-text';
 
   // A rainbow tier's name keeps its lettering (the letter-spacing of
   // .effort-rainbow), but only gets its colours once it's collected
-  const nameEl = buildEffortName(t.blockName, t.rainbow && isFound);
+  const nameEl = buildEffortName(t.blockName, t.rainbow && tierBlocks.length > 0);
   nameEl.classList.add('effort-slot-name');
   if (t.rainbow) nameEl.classList.add('effort-rainbow');
-  slot.appendChild(nameEl);
+  text.appendChild(nameEl);
 
   const rangeEl = document.createElement('div');
   rangeEl.className = 'effort-slot-range';
   rangeEl.textContent = `${t.range} effort`;
-  slot.appendChild(rangeEl);
+  text.appendChild(rangeEl);
 
   const extra = tierBlocks.slice(COLLECTION_MAX_STICKERS);
   if (extra.length) {
@@ -1485,10 +1560,10 @@ function buildEffortSlot(t, tierBlocks) {
     moreEl.className = 'effort-slot-more';
     moreEl.textContent = `+${extra.length} more`;
     moreEl.title = extra.map(b => '#' + b.height).join(', ');
-    slot.appendChild(moreEl);
+    text.appendChild(moreEl);
   }
 
-  return slot;
+  return text;
 }
 
 function buildEffortSticker(emoji, block) {
@@ -1496,17 +1571,92 @@ function buildEffortSticker(emoji, block) {
   sticker.className = 'effort-sticker';
   sticker.title = `Block #${block.height} · ${formatEffortPct(block.effort)} effort`;
 
-  const face = document.createElement('span');
-  face.className = 'effort-sticker-emoji';
-  face.setAttribute('aria-hidden', 'true');
-  face.textContent = emoji;
+  const face = document.createElement('div');
+  face.className = 'effort-sticker-face';
+
+  const print = document.createElement('span');
+  print.className = 'effort-sticker-emoji';
+  print.setAttribute('aria-hidden', 'true');
+  print.textContent = emoji;
 
   const num = document.createElement('span');
   num.className = 'effort-sticker-num';
   num.textContent = '#' + block.height;
 
-  sticker.append(face, num);
+  face.append(print, num);
+  sticker.appendChild(face);
+  wearEffortSticker(sticker, block.height);
   return sticker;
+}
+
+// No sticker comes out of its packet, or goes into the album, quite like
+// the next. This gives one its own look: how crooked it's stuck on, how
+// well it was printed, and now and then a flaw (yellowed, faded, creased,
+// a bubble under it, a corner peeling or torn off, an edge not pressed
+// down). style.css draws all of it, from the classes, data attributes and
+// custom properties set here.
+// It's random, but from the block's height, so a block's sticker looks the
+// same on every visit.
+// The order things are drawn in below is part of that: move or add a
+// random() call, and every sticker after it in the album changes its look.
+function wearEffortSticker(sticker, height) {
+  const wear    = STICKER_WEAR;
+  const random  = seededRandom(height);
+  const between = (min, max) => min + random() * (max - min);
+  const chance  = share => random() < share;
+  const pick    = list => list[Math.floor(random() * list.length)];
+  const set     = (name, value) => sticker.style.setProperty(name, value);
+
+  // Stuck on by hand: leaning one way or the other, and never quite where
+  // it should be
+  const [minTilt, maxTilt] = wear.tilt;
+  const lean = between(-1, 1);
+  set('--tilt', `${((lean < 0 ? -1 : 1) * (minTilt + (maxTilt - minTilt) * Math.abs(lean))).toFixed(1)}deg`);
+  set('--nudge-x', `${between(-wear.nudge, wear.nudge).toFixed(1)}px`);
+  set('--nudge-y', `${between(-wear.nudge, wear.nudge).toFixed(1)}px`);
+
+  // The print is never dead centre; on a misprint it's well off
+  const printOff = chance(wear.misprint.share) ? wear.misprint.printOff : wear.printOff;
+  set('--print-x', `${between(-printOff, printOff).toFixed(1)}px`);
+  set('--print-y', `${between(-printOff, printOff).toFixed(1)}px`);
+
+  if (chance(wear.aged)) sticker.classList.add('is-aged');
+  if (chance(wear.faded)) sticker.classList.add('is-faded');
+  if (chance(wear.creased)) {
+    sticker.classList.add('is-creased');
+    set('--crease-angle', `${Math.round(between(20, 160))}deg`);
+    set('--crease-at', `${Math.round(between(30, 70))}%`);
+  }
+  if (chance(wear.bubbled)) {
+    sticker.classList.add('is-bubbled');
+    set('--bubble-x', `${Math.round(between(18, 82))}%`);
+    set('--bubble-y', `${Math.round(between(15, 60))}%`);
+  }
+
+  // One corner at most: peeling, or torn off
+  const corner = random();
+  if (corner < wear.peeled) {
+    const where = pick(['tl', 'tr', 'bl', 'br']);
+    sticker.dataset.peel = where;
+    // A bottom corner only a little: that's where the number is written
+    set('--peel-size', (where[0] === 't' ? between(0.26, 0.4) : between(0.2, 0.25)).toFixed(2));
+  } else if (corner < wear.peeled + wear.torn) {
+    sticker.dataset.torn = pick(['tl', 'tr']);
+  }
+
+  if (chance(wear.lifted)) sticker.dataset.lift = pick(['l', 'r', 't']);
+}
+
+// A small seeded random number generator (mulberry32): the same seed
+// always gives the same sequence of numbers from 0 up to 1
+function seededRandom(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 // Opens or closes an accordion (this one, and each block's Best 13):
@@ -1719,46 +1869,26 @@ function renderBlockPayoutsHtml(b, finder, payouts) {
     ${note ? `<p class="block-payouts-note">${note}</p>` : ''}`;
 }
 
-async function renderBlocksPage() {
-  const list       = document.getElementById('blocks-list');
-  const pagination = document.getElementById('blocks-pagination');
-  const pageInfo   = document.getElementById('blocks-page-info');
-  const prevBtn    = document.getElementById('blocks-prev-btn');
-  const nextBtn    = document.getElementById('blocks-next-btn');
+// The Blocks list: every block the pool has found, newest first, all on
+// one page. `files` is requestBlockDetails()'s list. Each row is added as
+// its file arrives, so the top of the list doesn't wait for the rest.
+async function renderBlocksList(files) {
+  const list    = document.getElementById('blocks-list');
+  const loading = document.getElementById('blocks-loading');
 
-  const totalPages = Math.max(1, Math.ceil(allBlockEntries.length / BLOCKS_PAGE_SIZE));
-  currentBlocksPage = Math.min(Math.max(1, currentBlocksPage), totalPages);
-
-  const start = (currentBlocksPage - 1) * BLOCKS_PAGE_SIZE;
-  const pageEntries = allBlockEntries.slice(start, start + BLOCKS_PAGE_SIZE);
-
-  list.innerHTML = '<div class="card text-center">Loading page…</div>';
-  const details = await Promise.all(pageEntries.map(getBlockDetails));
-
-  list.innerHTML = '';
-  details.forEach(b => list.appendChild(buildBlockRow(b)));
-
-  pageInfo.textContent = `Page ${currentBlocksPage} of ${totalPages}`;
-  prevBtn.disabled = currentBlocksPage <= 1;
-  nextBtn.disabled = currentBlocksPage >= totalPages;
-  pagination.classList.toggle('hidden', totalPages <= 1);
-
-  // Keep the URL copyable/reloadable without spamming browser history —
-  // one entry per pagination click would make Back nearly unusable.
-  history.replaceState(null, '', `#blocks/${currentBlocksPage}`);
+  list.replaceChildren();
+  for (const file of files) {
+    list.appendChild(buildBlockRow(await file));
+    loading.classList.add('hidden');   // once there's a first row to look at
+  }
 }
 
-document.getElementById('blocks-prev-btn').addEventListener('click', () => {
-  currentBlocksPage -= 1;
-  renderBlocksPage();
-});
-document.getElementById('blocks-next-btn').addEventListener('click', () => {
-  currentBlocksPage += 1;
-  renderBlocksPage();
-});
-
+// Called every time the Blocks page is shown, so also while an earlier call
+// is still filling the list (leave the page mid-load and come back): that
+// one just carries on.
 async function loadBlocks() {
-  if (blocksLoaded) return;
+  if (blocksLoaded || blocksLoading) return;
+  blocksLoading = true;
 
   const banner  = document.getElementById('blocks-status-banner');
   const loading = document.getElementById('blocks-loading');
@@ -1783,15 +1913,12 @@ async function loadBlocks() {
       return;
     }
 
-    allBlockEntries = entries.slice().reverse(); // newest first
-    currentBlocksPage = pendingBlocksPage ?? 1;
-    pendingBlocksPage = null;
-
-    loading.classList.add('hidden');
-    // Not awaited: the list shouldn't wait on (or be broken by) the effort
-    // averages and collection.
-    renderEffortExtras(entries).catch(err => console.warn('Effort averages/collection unavailable:', err.message));
-    await renderBlocksPage();
+    // Every block's file, asked for once, for both the list and the effort
+    // extras. Those aren't awaited: the list shouldn't wait on (or be
+    // broken by) the effort averages and collection.
+    const files = requestBlockDetails(entries);
+    renderEffortExtras(files).catch(err => console.warn('Effort averages/collection unavailable:', err.message));
+    await renderBlocksList(files);
 
     blocksLoaded = true;
 
@@ -1799,6 +1926,8 @@ async function loadBlocks() {
     console.warn('Blocks unavailable:', err.message);
     loading.classList.add('hidden');
     banner.classList.remove('hidden');
+  } finally {
+    blocksLoading = false;
   }
 }
 
