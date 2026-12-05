@@ -110,6 +110,18 @@ main.container {
 .nav-btn:hover { color: var(--text); background: var(--bg-card); }
 .nav-btn.active { color: var(--accent); background: var(--accent-dim); }
 
+/* The sections' buttons get the line height of the page links beside them,
+   so a row is level whichever it holds (a button's own would also grow
+   with the emoji in it) */
+button.nav-btn { line-height: inherit; }
+
+/* Narrower than a desktop: a little smaller and tighter, which makes up for
+   the room the emojis take, so the bar wraps into as many rows as it did
+   without them */
+@media (max-width: 1024px) {
+  .nav .nav-btn { font-size: .85rem; padding: .4rem; }
+}
+
 /* ── Sections ── */
 
 .section { display: none; }
