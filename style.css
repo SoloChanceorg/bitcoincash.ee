@@ -1079,7 +1079,36 @@ code.connect-value {
    columns beside them. */
 .effort-avg-grid {
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  margin-bottom: 1.5rem;
+  margin-bottom: 1rem;
+}
+
+/* The note under those cards: a word of caution about reading too much
+   into them, and a quote in the style of the sticker album's captions */
+.effort-avg-note {
+  max-width: 44rem;
+  margin: 0 auto 1.75rem;
+  text-align: center;
+  font-size: .85rem;
+  line-height: 1.55;
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.effort-avg-note .quote { margin-top: .6rem; }
+
+/* A quoted line with who said it on a row of its own: the one under the
+   average-effort cards and the sticker album's movie quotes */
+.quote {
+  font-style: italic;
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+.quote cite {
+  display: block;
+  margin-top: .1rem;
+  font-style: normal;
+  opacity: .75;
 }
 
 /* A line under a stat card's value: the effort tier ("🌋 Volcanic") on the
@@ -1097,6 +1126,25 @@ code.connect-value {
 }
 
 .stat-sub a:hover { text-decoration: underline; }
+
+/* Under an average-effort card: where the average would go if the round in
+   progress ended right now ("With current effort 11.88%" / "Next will be
+   101.83% (▼ 12.85% lower)") */
+.effort-forecast {
+  margin-top: .6rem;
+  font-size: .78rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.effort-forecast-change { white-space: nowrap; }
+
+/* A lower effort is the luckier one: down is the good news, in green, and
+   up takes the yellow of an over-100% effort */
+.effort-forecast-up,
+.effort-forecast-down { font-weight: 500; }
+.effort-forecast-up   { color: var(--yellow); }
+.effort-forecast-down { color: var(--accent); }
 
 .block-status {
   grid-area: status;
@@ -1546,22 +1594,12 @@ code.connect-value {
   color: var(--accent);
 }
 
-/* The tier's movie quote, printed under the slot like a caption */
+/* The tier's movie quote, printed under the slot like a caption (a .quote) */
 .effort-slot-quote {
   max-width: 13rem;
   margin-top: .5rem;
   font-size: .72rem;
-  font-style: italic;
   line-height: 1.4;
-  color: var(--muted);
-  text-wrap: balance;
-}
-
-.effort-slot-quote cite {
-  display: block;
-  margin-top: .1rem;
-  font-style: normal;
-  opacity: .75;
 }
 
 /* The narrowest phones: smaller stickers, so a pile still fits its slot */

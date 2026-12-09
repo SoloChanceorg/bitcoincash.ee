@@ -118,6 +118,9 @@ let poolReward       = null;  // actual block reward from API
 let userPayoutFinder = null;  // BCH payout if user finds block
 let userPayoutShare  = null;  // BCH payout if someone else finds block
 let bchPrice         = null;  // BCH price in USD
+let currentEffort    = null;  // the round in progress: its effort so far, in % (pool.status "diff"); null while unknown
+let foundBlockCount  = null;  // how many blocks the pool has found, as of the latest poll
+let effortForecasts  = { blockCount: 0, cards: [] }; // the Blocks page's average cards' "Next will be…" rows (see renderEffortForecasts())
 let blocksLoaded     = false;
 let blocksLoading    = false; // loadBlocks() is at work: a second call would only repeat it
 let bestSharesLoaded = false;
@@ -321,6 +324,8 @@ async function loadPoolStats() {
     getFoundBlocks()
       .then(blocks => {
         setStatValue('stat-blocks', blocks.length);
+        foundBlockCount = blocks.length;
+        renderEffortForecasts();
         updateDisclaimerBlockCount(blocks.length);
         // Piggyback the chart's block markers and the Last Block card on
         // this same poll rather than running a second, independent poll of
@@ -332,7 +337,7 @@ async function loadPoolStats() {
 
     const effort = parseFloat(pool.diff ?? pool.difficulty);
     setStatValue('stat-effort', effort > 0 ? effort + '%' : '< 0.01%');
-    updateCurrentEffortTier(effort);
+    setCurrentEffort(effort);
 
     poolLns    = pool.herp ?? pool.lns ?? pool.shares ?? null;
     poolReward = pool.reward ?? null;
@@ -366,7 +371,7 @@ function showPoolWarming() {
       if (v) { v.textContent = '—'; v.classList.add('skeleton'); }
     }
   });
-  updateCurrentEffortTier(NaN);
+  setCurrentEffort(NaN);
   updateBestShareTarget({});
 }
 
@@ -429,16 +434,25 @@ function updateBestShareTarget(pool) {
   el.classList.toggle('hidden', !show);
 }
 
+// The round in progress has a new effort so far, in % (NaN: unknown). Kept
+// in currentEffort, for everything that follows it live: Home's Current
+// Effort card and the Blocks page's average cards.
+function setCurrentEffort(effort) {
+  currentEffort = Number.isFinite(effort) ? Math.max(effort, 0) : null;
+  updateCurrentEffortTier();
+  renderEffortForecasts();
+}
+
 // The live round's effort tier so far, named like a found block's (see
 // EFFORT_TIERS) — hidden while the effort is unknown.
-function updateCurrentEffortTier(effort) {
+function updateCurrentEffortTier() {
   const tierEl  = document.getElementById('stat-effort-tier');
   const valueEl = document.querySelector('#stat-effort .stat-value');
   if (!tierEl || !valueEl) return;
-  const known = Number.isFinite(effort);
-  if (known) fillEffortTier(tierEl, Math.max(effort, 0));
+  const known = currentEffort != null;
+  if (known) fillEffortTier(tierEl, currentEffort);
   tierEl.classList.toggle('hidden', !known);
-  valueEl.classList.toggle('effort-unlucky', known && effort >= 100);
+  valueEl.classList.toggle('effort-unlucky', known && currentEffort >= 100);
 }
 
 function applyBchPrice(price) {
@@ -1383,6 +1397,22 @@ function effortAverageWindows(count) {
   return [count, below, below / 2].filter(n => n >= 2);
 }
 
+const averageOf = values => values.reduce((sum, v) => sum + v, 0) / values.length;
+
+// What an average would become if the round in progress ended right now,
+// at `current` % effort. The next block joins "All" as one more block, and
+// takes the oldest one's place in a "Last n": that's the current round and
+// the last n − 1 blocks. `efforts`: the average's blocks, oldest first.
+function nextEffortAverage(efforts, isAll, current) {
+  return averageOf([...(isAll ? efforts : efforts.slice(1)), current]);
+}
+
+// An effort as the hundredths of a % it's shown with, to compare two of
+// them exactly as they read on the page
+function effortHundredths(pct) {
+  return Math.round(parseFloat(pct.toFixed(2)) * 100);
+}
+
 function buildEffortAverageCard(windowSize, isAll, avg, firstHeight, lastHeight) {
   const card = document.createElement('div');
   card.className = 'card stat-card';
@@ -1431,14 +1461,83 @@ function renderEffortAverages(blocks) {
   const newest = blocks[blocks.length - 1].height;
 
   grid.innerHTML = '';
+  effortForecasts = { blockCount: blocks.length, cards: [] };
   windows.forEach(n => {
     const slice = blocks.slice(-n);
+    const efforts = slice.map(b => b.effort);
+    const isAll = n === blocks.length;
     // A failed file fetch leaves a gap — rather than quietly averaging fewer
     // blocks than the label claims, show a dash for that window.
-    const avg = slice.every(b => b.effort != null) ? slice.reduce((sum, b) => sum + b.effort, 0) / n : null;
-    grid.appendChild(buildEffortAverageCard(n, n === blocks.length, avg, slice[0].height, newest));
+    const avg = efforts.every(e => e != null) ? averageOf(efforts) : null;
+    const card = buildEffortAverageCard(n, isAll, avg, slice[0].height, newest);
+    if (avg != null) {
+      const el = document.createElement('div');
+      el.className = 'effort-forecast hidden';
+      card.appendChild(el);
+      effortForecasts.cards.push({ el, efforts, isAll });
+    }
+    grid.appendChild(card);
   });
   grid.classList.remove('hidden');
+  document.getElementById('blocks-effort-note')?.classList.remove('hidden');
+  renderEffortForecasts();
+}
+
+// The two rows under each average card, saying where the average would go
+// if the round in progress ended right now:
+//   With current effort 11.88%
+//   Next will be 101.83% (▼ 12.85% lower)
+// Refilled every time the live effort is polled (setCurrentEffort()). Hidden
+// while that effort is unknown, and once the pool has found a block these
+// cards don't count yet (the page keeps the blocks it was loaded with), as
+// the round in progress is then no longer the one that comes next for them.
+function renderEffortForecasts() {
+  const { blockCount, cards } = effortForecasts;
+  const show = currentEffort != null && (foundBlockCount == null || foundBlockCount === blockCount);
+  cards.forEach(card => {
+    card.el.classList.toggle('hidden', !show);
+    if (show) fillEffortForecast(card, currentEffort);
+  });
+}
+
+// One card's rows, for a round standing at `current` % effort. `efforts`:
+// the card's blocks, oldest first.
+function fillEffortForecast({ el, efforts, isAll }, current) {
+  const avg  = averageOf(efforts);
+  const next = nextEffortAverage(efforts, isAll, current);
+  const currentText = current > 0 ? formatEffortPct(current) : '< 0.01%';
+
+  const currentEl = document.createElement('div');
+  currentEl.textContent = `With current effort ${currentText}`;
+
+  const nextEl = document.createElement('div');
+  nextEl.append(`Next will be ${formatEffortPct(next)} `, buildEffortForecastChange(effortHundredths(next) - effortHundredths(avg)));
+
+  el.replaceChildren(currentEl, nextEl);
+  const n = efforts.length;
+  const counted = isAll ? `all ${n} blocks and the current round` : `the current round and the last ${n === 2 ? 'block' : `${n - 1} blocks`}`;
+  el.title = `If the next block were found right now, at ${currentText} effort, this average would go from ${formatEffortPct(avg)} to ${formatEffortPct(next)} (${counted})`;
+}
+
+// "(▲ 3.00% higher)", "(▼ 12.85% lower)" or "(no change)", from the change
+// in hundredths of a %: kept on one line, the brackets in the row's own grey
+function buildEffortForecastChange(change) {
+  const changeEl = document.createElement('span');
+  changeEl.className = 'effort-forecast-change';
+  if (change === 0) {
+    changeEl.textContent = '(no change)';
+    return changeEl;
+  }
+
+  const up = change > 0;
+  const amountEl = document.createElement('span');
+  amountEl.className = up ? 'effort-forecast-up' : 'effort-forecast-down';
+  const sign = document.createElement('span');
+  sign.setAttribute('aria-hidden', 'true');
+  sign.textContent = up ? '▲' : '▼';
+  amountEl.append(sign, ` ${formatEffortPct(Math.abs(change) / 100)} ${up ? 'higher' : 'lower'}`);
+  changeEl.append('(', amountEl, ')');
+  return changeEl;
 }
 
 // ── Block Effort Sticker Collection ──────────────────────
@@ -1634,7 +1733,7 @@ function buildEffortSlotText(t, tierBlocks) {
 // shows on hover)
 function buildEffortSlotQuote([line, saidBy, film]) {
   const quote = document.createElement('blockquote');
-  quote.className = 'effort-slot-quote';
+  quote.className = 'quote effort-slot-quote';
   quote.title = film;
 
   const lineEl = document.createElement('p');
