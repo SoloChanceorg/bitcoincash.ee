@@ -111,6 +111,13 @@ function blockTime(b) {
   return b.time ?? b.createdate ?? b.timestamp;
 }
 
+// The address that found a block ('' if its file doesn't say). The
+// "solvedby" fallback is "<address>.<worker>": keep just the address, so it
+// matches the keys of the file's "payouts" map.
+function blockFinderAddress(b) {
+  return (b.finder_address ?? b.solvedby ?? '').split('.')[0];
+}
+
 // ── State ────────────────────────────────────────────────
 
 let poolLns          = null;  // total pool shares (herp) — set when pool stats load
@@ -123,6 +130,7 @@ let foundBlockCount  = null;  // how many blocks the pool has found, as of the l
 let effortForecasts  = { blockCount: 0, cards: [] }; // the Blocks page's average cards' "Next will be…" rows (see renderEffortForecasts())
 let blocksLoaded     = false;
 let blocksLoading    = false; // loadBlocks() is at work: a second call would only repeat it
+let hallOfFameLoading = false; // the same, for loadHallOfFame()
 let bestSharesLoaded = false;
 let bsSortCol = 'bestshare'; // 'bestshare' | 'hashrate' — Best Share is the default sort
 let bsSortDir = 'desc';      // 'desc' | 'asc'
@@ -149,7 +157,7 @@ const SHARE_CAPTION  = 'your Best 13 rank payout';
 
 const navBtns = document.querySelectorAll('.nav-btn');
 const sections = document.querySelectorAll('.section');
-const VALID_SECTIONS = ['home', 'connect', 'mystats', 'blocks', 'bestshares', 'faq'];
+const VALID_SECTIONS = ['home', 'connect', 'mystats', 'blocks', 'halloffame', 'bestshares', 'faq'];
 
 // Reassigned once the chart module below finishes initializing. showSection()
 // runs synchronously during the initial routeFromHash() call, which happens
@@ -164,6 +172,7 @@ function showSection(id) {
   sections.forEach(s => s.classList.toggle('active', s.id === id));
   navBtns.forEach(b => b.classList.toggle('active', b.dataset.section === id));
   if (id === 'blocks') loadBlocks();
+  if (id === 'halloffame') loadHallOfFame();
   if (id === 'bestshares') loadBestShares();
   if (id === 'home') refreshPoolChartOnShow();
 }
@@ -968,6 +977,13 @@ function goToMyStats(address) {
   navigateTo('mystats');
   doLookup();
 }
+
+// Wherever an address is shown as a .bs-address (the Best 13 page, a found
+// block's Best 13 dropdown, the Hall of Fame), clicking it opens its My Stats
+document.addEventListener('click', e => {
+  const address = e.target.closest('.bs-address')?.dataset.address;
+  if (address) goToMyStats(address);
+});
 
 // DD.MM.YYYY HH:mm, zero-padded, local time, 24-hour — a fixed format
 // instead of toLocaleString() so it reads the same for every visitor
@@ -1859,10 +1875,7 @@ function buildBlockRow(b) {
   const hash      = b.hash   ?? null;
   const height    = b.height ?? null;
   const when      = blockTime(b);
-  // For the Best 13 dropdown's 🏆 row. The "solvedby" fallback is
-  // "<address>.<worker>" — keep just the address, so it matches the payout
-  // list's keys
-  const finder    = (b.finder_address ?? b.solvedby ?? '').split('.')[0];
+  const finder    = blockFinderAddress(b);   // for the Best 13 dropdown's 🏆 row
   const confirmed = b.confirmed;
 
   const row = document.createElement('div');
@@ -2021,12 +2034,6 @@ function buildBlockPayouts(b, finder, payouts) {
     if (open && !panel.hasChildNodes()) panel.innerHTML = renderBlockPayoutsHtml(b, finder, payouts);
   });
 
-  // Same as the Best 13 page: clicking an address opens its My Stats
-  panel.addEventListener('click', e => {
-    const clicked = e.target.closest('.bs-address');
-    if (clicked) goToMyStats(clicked.dataset.address);
-  });
-
   return [toggle, panel];
 }
 
@@ -2152,6 +2159,165 @@ async function loadBlocks() {
     banner.classList.remove('hidden');
   } finally {
     blocksLoading = false;
+  }
+}
+
+// ── Hall of Fame ─────────────────────────────────────────
+// Every address the found blocks have paid, highest total first, with how
+// it was won: the blocks it found (a Finder Bonus each) and where it
+// finished in those blocks' Best 13.
+
+// The columns between Address and Won, in the order they're shown (and
+// compared, to order addresses that won the same amount). A column is
+// headed by its icon and/or name; `counts` says whether one of an address's
+// Best 13 finishes belongs in it (the first column has none: it counts the
+// blocks the address found).
+const HOF_HONOURS = [
+  { icon: '🏆', name: 'Blocks', label: 'Blocks found' },
+  { icon: '🥇', label: '1st in the Best 13', counts: rank => rank === 1 },
+  { icon: '🥈', label: '2nd in the Best 13', counts: rank => rank === 2 },
+  { icon: '🥉', label: '3rd in the Best 13', counts: rank => rank === 3 },
+  { name: '4th–13th', label: '4th–13th in the Best 13', counts: rank => rank > 3, showRank: true },
+];
+
+// One row per address in `blocks` (block files, oldest first; one that
+// failed to load carries no payouts and adds nothing):
+//   { address, sats, rank, honours: [{ count, title }, …] }   (honours: one per HOF_HONOURS)
+// Amounts are added up in satoshis, whole numbers, so that equal totals
+// compare as equal: those share a rank ("5, 5, 7").
+function buildHallOfFame(blocks) {
+  const byAddress = new Map();
+  const rowOf = address => {
+    if (!byAddress.has(address)) byAddress.set(address, { address, sats: 0, found: [], finishes: [] });
+    return byAddress.get(address);
+  };
+  const toSats = bch => Math.round(Number(bch) * 1e8) || 0;
+
+  blocks.forEach(b => {
+    // The file's "payouts" map is that block's Best 13, in rank order
+    Object.entries(b.payouts ?? {}).forEach(([address, bch], i) => {
+      const row = rowOf(address);
+      row.sats += toSats(bch);
+      row.finishes.push({ height: b.height, rank: i + 1 });
+    });
+    const finder = blockFinderAddress(b);
+    if (finder) rowOf(finder).found.push(b.height);
+    const bonusTo = b.finder_bonus_recipient ?? finder;
+    if (bonusTo) rowOf(bonusTo).sats += toSats(b.finder_bonus);
+  });
+
+  const rows = [...byAddress.values()].map(({ address, sats, found, finishes }) => ({
+    address,
+    sats,
+    honours: HOF_HONOURS.map(({ label, counts, showRank }) => {
+      const blocksOf = counts
+        ? finishes.filter(f => counts(f.rank)).map(f => `#${f.height}${showRank ? ` (${ordinal(f.rank)})` : ''}`)
+        : found.map(height => `#${height}`);
+      return { count: blocksOf.length, title: `${label}: ${blocksOf.join(', ')}` };
+    }),
+  }));
+
+  rows.sort((a, b) => {
+    if (a.sats !== b.sats) return b.sats - a.sats;
+    for (let i = 0; i < HOF_HONOURS.length; i++) {
+      if (a.honours[i].count !== b.honours[i].count) return b.honours[i].count - a.honours[i].count;
+    }
+    return a.address < b.address ? -1 : 1;
+  });
+  rows.forEach((row, i) => {
+    row.rank = i > 0 && row.sats === rows[i - 1].sats ? rows[i - 1].rank : i + 1;
+  });
+  return rows;
+}
+
+// BCH only, no USD, as in a found block's Best 13 dropdown: these are past
+// blocks, and today's price would misstate what they were worth then.
+//
+// Each honour is in the row twice: in a column of its own, and as a chip
+// in the line under the address. CSS shows the columns where there's room
+// for them and the chips on narrower screens (see .hof-table).
+function renderHallOfFameRow(row) {
+  const columns = row.honours.map(({ count, title }) => count
+    ? `<td class="hof-col" title="${escapeHtml(title)}">${count}</td>`
+    : '<td class="hof-col hof-none">—</td>').join('');
+  const chips = row.honours.map(({ count, title }, i) => count
+    ? `<span title="${escapeHtml(title)}">${HOF_HONOURS[i].icon ?? HOF_HONOURS[i].name} ×${count}</span>`
+    : '').join('');
+  return `<tr>
+    <td>${row.rank}</td>
+    <td><code class="bs-address" data-address="${escapeHtml(row.address)}">${escapeHtml(row.address)}</code><div class="hof-chips">${chips}</div></td>
+    ${columns}
+    <td>${(row.sats / 1e8).toFixed(8)}</td>
+  </tr>`;
+}
+
+// "🏆 Blocks", "🥇", "4th–13th"
+function renderHallOfFameHeading({ icon, name, label }) {
+  const parts = [icon && `<span class="hof-icon">${icon}</span>`, name].filter(Boolean);
+  return `<th class="hof-col" title="${label}">${parts.join(' ')}</th>`;
+}
+
+function renderHallOfFame(blocks) {
+  const rows = buildHallOfFame(blocks);
+  const wonSats = rows.reduce((sum, row) => sum + row.sats, 0);
+  // A block whose file couldn't be loaded isn't in the rows above. It's not
+  // kept in the cache (see getBlockDetails()), so the next visit to the
+  // page asks for it again.
+  const missing = blocks.filter(b => !b.payouts).length;
+  const counted = blocks.length - missing;
+  const strong = text => `<strong class="accent">${text}</strong>`;
+
+  document.getElementById('hof-summary').innerHTML =
+    `${strong(rows.length)} ${rows.length === 1 ? 'address has' : 'addresses have'} won ${strong(formatBch8(wonSats / 1e8))} ` +
+    `in ${strong(counted)} ${counted === 1 ? 'block' : 'blocks'}`;
+
+  document.getElementById('hof-table').innerHTML = `
+    <thead><tr>
+      <th>#</th>
+      <th>Address</th>
+      ${HOF_HONOURS.map(renderHallOfFameHeading).join('')}
+      <th>Won (BCH)</th>
+    </tr></thead>
+    <tbody>${rows.map(renderHallOfFameRow).join('')}</tbody>`;
+
+  const missingEl = document.getElementById('hof-missing');
+  missingEl.textContent = missing
+    ? `⚠️ ${missing === 1 ? "1 block's details" : `${missing} blocks' details`} couldn't be loaded, so ${missing === 1 ? 'it is' : 'they are'} not counted here yet. Open this page again to retry.`
+    : '';
+  missingEl.classList.toggle('hidden', !missing);
+}
+
+// Called every time the Hall of Fame is shown, and builds it anew each
+// time: the list of blocks is asked for again (one request), so a block
+// found since the last visit is added, while the block files themselves
+// come from getBlockDetails()'s cache.
+async function loadHallOfFame() {
+  if (hallOfFameLoading) return;
+  hallOfFameLoading = true;
+
+  const loading = document.getElementById('hof-loading');
+  const content = document.getElementById('hof-content');
+  const empty   = document.getElementById('hof-empty');
+  // Only while there's nothing to look at yet: a later visit keeps showing
+  // the table it has until the new one is ready
+  const firstLoad = content.classList.contains('hidden') && empty.classList.contains('hidden');
+  if (firstLoad) {
+    loading.textContent = 'Loading...';
+    loading.classList.remove('hidden');
+  }
+
+  try {
+    const entries = await getFoundBlocks();
+    if (entries.length) renderHallOfFame(await getBlockDetailsNewestFirst(entries));
+    else document.getElementById('hof-summary').textContent = '';
+    loading.classList.add('hidden');
+    content.classList.toggle('hidden', !entries.length);
+    empty.classList.toggle('hidden', entries.length > 0);
+  } catch (err) {
+    console.warn('Hall of Fame unavailable:', err.message);
+    if (firstLoad) loading.textContent = 'Could not load the Hall of Fame.';
+  } finally {
+    hallOfFameLoading = false;
   }
 }
 
@@ -2363,22 +2529,18 @@ async function loadBestShares() {
       })
       .catch(() => {});
 
-    // Delegate sort-header clicks and address clicks from the whole content block
+    // Delegate sort-header clicks from the whole content block
     content.addEventListener('click', e => {
       const sortEl = e.target.closest('.bs-sortable');
-      if (sortEl) {
-        const col = sortEl.dataset.sort;
-        if (bsSortCol === col) {
-          bsSortDir = bsSortDir === 'desc' ? 'asc' : 'desc';
-        } else {
-          bsSortCol = col;
-          bsSortDir = 'desc';
-        }
-        renderBsPayoutsTable();
-        return;
+      if (!sortEl) return;
+      const col = sortEl.dataset.sort;
+      if (bsSortCol === col) {
+        bsSortDir = bsSortDir === 'desc' ? 'asc' : 'desc';
+      } else {
+        bsSortCol = col;
+        bsSortDir = 'desc';
       }
-      const addrEl = e.target.closest('.bs-address');
-      if (addrEl) goToMyStats(addrEl.dataset.address);
+      renderBsPayoutsTable();
     });
 
     loading.classList.add('hidden');

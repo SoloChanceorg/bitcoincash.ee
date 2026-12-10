@@ -45,7 +45,7 @@ The effective fee on the full block reward is approximately **~1.4%** because th
 
 The frontend is a static site with no build step:
 
-- `index.html` — Home, Connect, My Stats, Blocks
+- `index.html` — Home, Connect, My Stats, Blocks, Hall of Fame
 - `faq.html` — Frequently Asked Questions
 - `terms.html` — Terms of Service
 - `privacy.html` — Privacy Policy

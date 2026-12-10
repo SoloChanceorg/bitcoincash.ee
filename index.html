@@ -41,6 +41,7 @@
         <a href="/hashback-bonus.html" class="nav-btn"><span aria-hidden="true">🎁</span> Hashback Bonus</a>
         <a href="/hashback-winners.html" class="nav-btn"><span aria-hidden="true">🎉</span> Hashback Winners</a>
         <button class="nav-btn" data-section="blocks"><span aria-hidden="true">🧱</span> Blocks</button>
+        <button class="nav-btn" data-section="halloffame"><span aria-hidden="true">🏛️</span> Hall of Fame</button>
         <a href="/faq.html" class="nav-btn"><span aria-hidden="true">❓</span> FAQ</a>
         <a href="/solochance-pools.html" class="nav-btn"><img src="solochance-logo.png" alt="" class="nav-logo" width="16" height="16" /> SoloChance.org Pools</a>
       </nav>
@@ -669,6 +670,34 @@
         <div style="font-size:2.5rem;margin-bottom:.75rem">🧱</div>
         <div class="stat-label">No blocks found yet</div>
         <p style="color:var(--muted);margin-top:.5rem">The pool hasn't solved a block yet. Keep mining!</p>
+      </div>
+    </section>
+
+    <!-- HALL OF FAME SECTION -->
+    <section id="halloffame" class="section">
+      <div class="hero">
+        <h2>Hall of <span class="accent">Fame</span></h2>
+        <p class="hero-sub">Every address that has won BCH from a block found by the pool, ranked by the total it has won: its Best 13 payouts plus the Finder Bonus of each block it found.</p>
+        <p class="hero-sub" id="hof-summary"></p>
+      </div>
+
+      <div id="hof-loading" class="card text-center">Loading...</div>
+
+      <!-- Filled by renderHallOfFame() in app.js -->
+      <div id="hof-content" class="hidden">
+        <div class="card" id="hof-card">
+          <div style="overflow-x:auto">
+            <table id="hof-table" class="workers-table hof-table"></table>
+          </div>
+          <p class="hof-note">🏆 Blocks found &middot; 🥇 🥈 🥉 Times 1st, 2nd and 3rd in a found block's Best 13 &middot; 4th–13th: times in the rest of a Best 13 &middot; <a href="#blocks">See the blocks</a></p>
+          <p class="hof-note hidden" id="hof-missing"></p>
+        </div>
+      </div>
+
+      <div id="hof-empty" class="card text-center hidden">
+        <div style="font-size:2.5rem;margin-bottom:.75rem">🏛️</div>
+        <div class="stat-label">No blocks found yet</div>
+        <p style="color:var(--muted);margin-top:.5rem">The Hall of Fame opens with the pool's first block. Keep mining!</p>
       </div>
     </section>
 
