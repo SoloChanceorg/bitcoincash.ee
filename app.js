@@ -1902,6 +1902,9 @@ function buildBlockRow(b) {
   const effortEl = buildBlockEffort(b);
   if (effortEl) main.appendChild(effortEl);
 
+  const diffsEl = buildBlockDiffs(b);
+  if (diffsEl) main.appendChild(diffsEl);
+
   // The bottom line: the Best 13 dropdown toggle on the left (only when the
   // block file has a payout list; it won't if the file failed to load) and
   // the explorer link on the right. The Block Finder's address isn't shown
@@ -1951,6 +1954,47 @@ function buildBlockEffort(b) {
 
   effortEl.append(`${t.emoji} `, pctEl, ' effort · ', nameEl);
   return effortEl;
+}
+
+// "Found diff 1.20T · Target diff 529.90G": the difficulty of the share that
+// found the block (the block file's "solution_difficulty") and the network
+// difficulty it had to reach ("network_difficulty"). Whichever of the two
+// the file has; null when it has neither (or couldn't be loaded).
+function buildBlockDiffs(b) {
+  const found  = Number(b.solution_difficulty);
+  const target = Number(b.network_difficulty);
+  const exact  = n => Math.round(n).toLocaleString('en-US');
+
+  const parts = [];
+  if (found > 0) {
+    const times = target > 0 ? ` (${(found / target).toFixed(2)}× the target)` : '';
+    parts.push(buildBlockDiff('Found diff', found, `Difficulty of the share that found this block: ${exact(found)}${times}`));
+  }
+  if (target > 0) {
+    parts.push(buildBlockDiff('Target diff', target, `Network difficulty this block had to reach: ${exact(target)}`));
+  }
+  if (!parts.length) return null;
+
+  const diffsEl = document.createElement('div');
+  diffsEl.className = 'block-meta block-diffs';
+  parts.forEach((part, i) => {
+    // The space before the dot doesn't break, so a line that wraps on a
+    // narrow phone never starts with it
+    if (i) diffsEl.append('\u00a0· ');
+    diffsEl.append(part);
+  });
+  return diffsEl;
+}
+
+function buildBlockDiff(label, value, title) {
+  const diffEl = document.createElement('span');
+  diffEl.className = 'block-diff';
+  diffEl.title = title;
+  const valueEl = document.createElement('span');
+  valueEl.className = 'block-diff-value';
+  valueEl.textContent = formatDiffCompact(value);
+  diffEl.append(`${label} `, valueEl);
+  return diffEl;
 }
 
 // The "Best 13 ▾" button and the dropdown it opens: that block's Best 13

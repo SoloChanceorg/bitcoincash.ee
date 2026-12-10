@@ -882,7 +882,7 @@ code.connect-value {
   grid-template-columns: auto 1fr auto;
   grid-template-areas:
     "height effort status"
-    "hash   hash   when";
+    "hash   diffs  when";
   column-gap: 1rem;
   row-gap: .3rem;
 }
@@ -914,6 +914,13 @@ code.connect-value {
 }
 
 .block-when { grid-area: when; justify-self: end; align-self: center; }
+
+/* "Found diff 1.20T · Target diff 529.90G", under the effort — see
+   buildBlockDiffs() in app.js */
+.block-diffs { grid-area: diffs; align-self: center; }
+.block-diff { white-space: nowrap; }
+.block-diff-value { font-variant-numeric: tabular-nums; color: var(--text); }
+
 /* "Best 13 ▾" on the left, the explorer link on the right, lined up under
    the status pill and date above (and still on the right when it's the
    only one, if a block file failed to load) */
@@ -2282,6 +2289,7 @@ code.connect-value {
     grid-template-areas:
       "height status"
       "effort effort"
+      "diffs  diffs"
       "hash   hash"
       "when   when";
   }
