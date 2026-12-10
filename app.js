@@ -2184,7 +2184,8 @@ const HOF_HONOURS = [
 // failed to load carries no payouts and adds nothing):
 //   { address, sats, rank, honours: [{ count, title }, …] }   (honours: one per HOF_HONOURS)
 // Amounts are added up in satoshis, whole numbers, so that equal totals
-// compare as equal: those share a rank ("5, 5, 7").
+// compare as equal: those share their places, and `rank` is the whole span
+// for each of them ("57–60" on all four rows, otherwise just "5").
 function buildHallOfFame(blocks) {
   const byAddress = new Map();
   const rowOf = address => {
@@ -2224,8 +2225,12 @@ function buildHallOfFame(blocks) {
     }
     return a.address < b.address ? -1 : 1;
   });
-  rows.forEach((row, i) => {
-    row.rank = i > 0 && row.sats === rows[i - 1].sats ? rows[i - 1].rank : i + 1;
+  // The rows that won the same amount are next to each other now, and share
+  // the places they take up
+  rows.forEach(row => {
+    const first  = rows.findIndex(r => r.sats === row.sats) + 1;
+    const shared = rows.filter(r => r.sats === row.sats).length;
+    row.rank = shared === 1 ? `${first}` : `${first}–${first + shared - 1}`;
   });
   return rows;
 }

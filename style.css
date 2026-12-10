@@ -2377,3 +2377,16 @@ code.connect-value {
   .hof-table .bs-address { font-size: .78rem; }
   .block-when { justify-self: start; }
 }
+
+/* Hall of Fame on the narrowest phones: tighter cells and smaller type,
+   which make up for the room a shared rank ("57–60") takes from the address
+   next to it (after the 600px rules above, which this adjusts) */
+@media (max-width: 380px) {
+  .hof-table th,
+  .hof-table td {
+    padding-left: .25rem;
+    padding-right: .25rem;
+  }
+  .hof-table tbody td:first-child { font-size: .72rem; }
+  .hof-table .bs-address { min-width: 13ch; font-size: .75rem; }
+}
